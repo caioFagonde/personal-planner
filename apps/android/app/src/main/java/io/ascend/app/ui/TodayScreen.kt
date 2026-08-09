@@ -1,0 +1,173 @@
+package io.ascend.app.ui
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.ascend.app.data.*
+import io.ascend.app.ui.theme.Amber
+import io.ascend.app.ui.theme.MutedGreen
+import io.ascend.app.ui.theme.PhosphorGreen
+import io.ascend.app.ui.theme.SurfaceBg
+
+private enum class MobileTab { TODAY, TASKS, CALENDAR, NOTES }
+
+@Composable
+fun TodayScreen(viewModel: TodayViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    var tab by remember { mutableStateOf(MobileTab.TODAY) }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = SurfaceBg) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            TerminalBanner()
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MobileTab.entries.forEach { item ->
+                    TerminalButton(
+                        label = item.name,
+                        selected = tab == item,
+                        modifier = Modifier.weight(1f),
+                        onClick = { tab = item }
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            when (val current = state) {
+                TodayUiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PhosphorGreen)
+                }
+                is TodayUiState.Error -> OfflinePanel(current.message, viewModel::refresh)
+                is TodayUiState.Success -> when (tab) {
+                    MobileTab.TODAY -> TodayContent(current.snapshot.today, viewModel::refresh)
+                    MobileTab.TASKS -> TaskList(current.snapshot.tasks)
+                    MobileTab.CALENDAR -> CalendarList(current.snapshot.events)
+                    MobileTab.NOTES -> NotesList(current.snapshot.notes)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalBanner() {
+    Box(Modifier.fillMaxWidth().border(1.dp, PhosphorGreen, RectangleShape).padding(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(" /\\___/\\\n/  o o  \\\n( == ^ ==)", color = PhosphorGreen, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("ASCEND LYNX // MOBILE OPERATOR", color = PhosphorGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                Text("MODE: LIVE CORE DATA", color = MutedGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayContent(data: TodayDashboardData, refresh: () -> Unit) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatCard("OPEN TASKS", data.openTaskCount.toString(), Modifier.weight(1f))
+                StatCard("STUDY TODAY", "${data.studyMinutes} MIN", Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatCard("HEALTH", data.healthStatus, Modifier.weight(1f))
+                StatCard("SYNC", data.syncStatus, Modifier.weight(1f))
+            }
+        }
+        data.activeStudySubject?.let { subject -> item { TerminalPanel("ACTIVE STUDY", subject) } }
+        item { TerminalPanel("RECENT NOTES", if (data.recentNotes.isEmpty()) "No notes" else data.recentNotes.joinToString("\n") { "• $it" }) }
+        item { TerminalButton("REFRESH", false, Modifier.fillMaxWidth(), refresh) }
+    }
+}
+
+@Composable
+private fun TaskList(tasks: List<TaskData>) {
+    val grouped = tasks.groupBy { it.status }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("todo" to "TODO", "in_progress" to "IN PROGRESS", "done" to "DONE").forEach { (key, label) ->
+            item { Text("$label (${grouped[key].orEmpty().size})", color = MutedGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
+            items(grouped[key].orEmpty(), key = { it.id }) { task ->
+                val tags = if (task.tags.isEmpty()) "" else " #${task.tags.joinToString(" #")}" 
+                TerminalPanel(task.title, "[${task.priority.uppercase()}]$tags${task.dueDate?.let { "\nDUE: $it" } ?: ""}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarList(events: List<CalendarEventData>) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (events.isEmpty()) item { TerminalPanel("CALENDAR", "No local events") }
+        items(events, key = { it.id }) { event ->
+            TerminalPanel(event.summary, "${event.startTime} → ${event.endTime}${event.location?.let { "\n$it" } ?: ""}")
+        }
+    }
+}
+
+@Composable
+private fun NotesList(notes: List<NoteData>) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (notes.isEmpty()) item { TerminalPanel("VAULT", "No notes") }
+        items(notes, key = { it.id }) { note ->
+            val tags = if (note.tags.isEmpty()) "" else " #${note.tags.joinToString(" #")}" 
+            TerminalPanel(note.title, "${note.path}$tags\n${note.content.take(180)}")
+        }
+    }
+}
+
+@Composable
+private fun OfflinePanel(message: String, retry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().border(1.dp, Amber, RectangleShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("CORE API OFFLINE", color = Amber, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        Text(message, color = Amber, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        Text("No demo data was substituted.", color = MutedGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        TerminalButton("RETRY", false, Modifier.fillMaxWidth(), retry)
+    }
+}
+
+@Composable
+private fun TerminalPanel(title: String, body: String) {
+    Column(Modifier.fillMaxWidth().border(1.dp, MutedGreen, RectangleShape).padding(9.dp)) {
+        Text(title, color = PhosphorGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        if (body.isNotBlank()) Text(body, color = MutedGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.border(1.dp, MutedGreen, RectangleShape).padding(8.dp)) {
+        Text(value, color = PhosphorGreen, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text(label, color = MutedGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun TerminalButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RectangleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) PhosphorGreen else SurfaceBg,
+            contentColor = if (selected) SurfaceBg else PhosphorGreen
+        ),
+        modifier = modifier.border(1.dp, PhosphorGreen, RectangleShape)
+    ) {
+        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+    }
+}

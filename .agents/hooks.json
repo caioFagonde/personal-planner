@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "policy": {
+    "never_commit": [".env", ".ascend/**", "secrets/**", "*.db*"],
+    "preferred_checks": ["make check", "make test"],
+    "notes": "Harness-specific hook schemas vary. Preserve this policy when translating to executable hooks."
+  }
+}

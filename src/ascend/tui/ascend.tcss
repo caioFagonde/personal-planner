@@ -1,0 +1,263 @@
+/* Ascend Green-Glass Operational Terminal Stylesheet */
+
+$void: #050907;
+$surface: #0a140c;
+$surface-raised: #102016;
+$phosphor: #5dff86;
+$phosphor-soft: #35bf61;
+$muted: #5f8d68;
+$amber: #ffd166;
+$critical: #ff5d73;
+
+Screen {
+    background: $void;
+    color: $phosphor;
+}
+
+Header, Footer {
+    background: $surface;
+    color: $phosphor;
+}
+
+#body {
+    height: 1fr;
+}
+
+#sidebar {
+    width: 36;
+    background: $surface;
+    border-right: solid $phosphor;
+    padding: 1 1;
+}
+
+#mascot-box {
+    border: solid $phosphor-soft;
+    background: $surface-raised;
+    padding: 1 1;
+    margin-bottom: 1;
+}
+
+ListView > ListItem {
+    padding: 0 1;
+    color: $muted;
+    background: $surface;
+    height: 3;
+}
+
+ListView > ListItem:hover, ListView > ListItem:focus, ListView > ListItem.--highlight {
+    background: #0f2914;
+    color: $phosphor;
+    text-style: bold;
+    border-left: heavy $phosphor;
+}
+
+#main-content {
+    padding: 1 2;
+    height: 1fr;
+}
+
+.action-bar {
+    height: 3;
+    margin-bottom: 1;
+}
+
+Button {
+    border: solid $phosphor-soft;
+    background: $surface;
+    color: $phosphor;
+    min-width: 12;
+    width: auto;
+    height: 3;
+    margin-right: 1;
+}
+
+Button:hover {
+    background: #0f2914;
+    color: $phosphor;
+    border: solid $phosphor;
+}
+
+Button:focus {
+    border: double $phosphor;
+    outline: solid $phosphor;
+    background: #102016;
+    color: $phosphor;
+    text-style: bold;
+}
+
+.button-primary {
+    border: solid $phosphor;
+    background: $surface-raised;
+    color: $phosphor;
+    text-style: bold;
+}
+
+.button-chip {
+    min-width: 8;
+    height: 3;
+    border: solid $muted;
+    color: $muted;
+}
+
+.button-chip:hover {
+    background: #0f2914;
+    color: $phosphor;
+}
+
+.button-chip:focus {
+    border: double $phosphor;
+    outline: solid $phosphor;
+    background: #102016;
+    color: $phosphor;
+    text-style: bold;
+}
+
+Input {
+    border: solid $phosphor;
+    background: $surface-raised;
+    color: $phosphor;
+    margin-bottom: 1;
+}
+
+Input:focus {
+    border: double $phosphor;
+    background: #0e2415;
+}
+
+.eyebrow {
+    color: $muted;
+    height: 1;
+}
+
+.screen-title {
+    text-style: bold;
+    margin-bottom: 1;
+    color: $phosphor;
+}
+
+.panel {
+    border: solid $phosphor;
+    background: $surface;
+    padding: 1 1;
+    margin-bottom: 1;
+}
+
+.kanban-col {
+    width: 1fr;
+    border: solid $phosphor-soft;
+    background: $surface;
+    padding: 1 1;
+    margin-right: 1;
+}
+
+.kanban-col:focus, .kanban-col:hover {
+    border: double $phosphor;
+}
+
+TaskCard, NoteCard, .card-task {
+    border: solid $muted;
+    background: $surface-raised;
+    padding: 1 1;
+    margin-bottom: 1;
+    height: auto;
+}
+
+TaskCard:hover, NoteCard:hover, .card-task:hover {
+    border: solid $phosphor-soft;
+}
+
+TaskCard:focus, NoteCard:focus, .card-task:focus {
+    border: double $phosphor;
+    outline: solid $phosphor;
+    background: #102016;
+    color: $phosphor;
+}
+
+.badge-ok {
+    color: $phosphor;
+    text-style: bold;
+}
+
+.badge-idle {
+    color: $muted;
+}
+
+.badge-warn {
+    color: $amber;
+}
+
+.ascii-widget {
+    border: solid $phosphor-soft;
+    background: $surface-raised;
+    color: $phosphor;
+    padding: 0 1;
+    height: 7;
+    margin-bottom: 1;
+}
+
+.stat-box {
+    border: solid $muted;
+    background: $surface;
+    padding: 0 1;
+    margin-right: 1;
+    height: 4;
+}
+
+.stat-value {
+    text-style: bold;
+    color: $phosphor;
+}
+
+.stat-label {
+    color: $muted;
+}
+
+/* Modal Creation Dialogs */
+TaskCreateModalScreen, NoteCreateModalScreen {
+    align: center middle;
+}
+
+#modal-dialog {
+    width: 60;
+    height: auto;
+    border: double $phosphor;
+    background: $surface-raised;
+    padding: 2 2;
+}
+
+/* Navigation refinement: one route table, readable two-line entries, visible focus. */
+#nav {
+    height: 1fr;
+    background: $surface;
+}
+
+#nav > ListItem {
+    height: 4;
+    padding: 0 1;
+    border-left: solid $surface;
+}
+
+#nav > ListItem.--highlight,
+#nav > ListItem:focus,
+#nav > ListItem:hover {
+    border-left: heavy $phosphor;
+    background: #0f2914;
+    color: $phosphor;
+}
+
+#nav-hints {
+    height: 2;
+    color: $muted;
+    padding: 0 1;
+    margin-top: 1;
+}
+
+.action-bar {
+    height: 4;
+    padding: 0 0;
+}
+
+.action-bar Button {
+    min-width: 10;
+    height: 3;
+}

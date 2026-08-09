@@ -1,0 +1,45 @@
+name: ascend
+
+services:
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["local-ai"]
+    command:
+      - --model
+      - /models/${LLAMA_MODEL_FILE:-model.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "8192"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./models:/models:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  syncthing:
+    image: syncthing/syncthing:latest
+    profiles: ["sync"]
+    hostname: ascend-syncthing
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+    ports:
+      - "8384:8384"
+      - "22000:22000/tcp"
+      - "22000:22000/udp"
+      - "21027:21027/udp"
+    volumes:
+      - ascend_syncthing_config:/var/syncthing/config
+      - ${ASCEND_VAULT_PATH:-./.ascend/vault}:/var/syncthing/vault
+    restart: unless-stopped
+
+volumes:
+  ascend_syncthing_config:

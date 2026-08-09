@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _data_home() -> Path:
+    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "ascend"
+
+
+def _config_home() -> Path:
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "ascend"
+
+
+class Settings(BaseSettings):
+    """Runtime configuration.
+
+    Defaults are stable per-user paths, not repository-relative paths, so the same
+    database/vault is used regardless of the working directory. Every value can be
+    overridden with an ASCEND_* environment variable or .env entry.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="ASCEND_", env_file=".env", extra="ignore")
+
+    home: Path = Field(default_factory=_data_home)
+    config_home: Path = Field(default_factory=_config_home)
+    vault_path: Path | None = None
+    api_host: str = "127.0.0.1"
+    api_port: int = 8742
+    log_level: str = "INFO"
+
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str = "http://127.0.0.1:8742/api/v1/sync/google/callback"
+    google_drive_folder: str = "Ascend"
+
+    llama_base_url: str = "http://127.0.0.1:8080"
+    llama_model: str | None = None
+    syncthing_url: str = "http://127.0.0.1:8384"
+
+    @property
+    def database_path(self) -> Path:
+        return self.home / "ascend.db"
+
+    @property
+    def resolved_vault_path(self) -> Path:
+        return (self.vault_path or (self.home / "vault")).expanduser().resolve()
+
+    @property
+    def google_token_path(self) -> Path:
+        return self.config_home / "google_tokens.json"
+
+    @property
+    def google_credentials_path(self) -> Path:
+        return self.config_home / "google_credentials.json"
+
+    @property
+    def downloads_path(self) -> Path:
+        return self.home / "downloads"
+
+    def ensure_directories(self) -> None:
+        self.home = self.home.expanduser().resolve()
+        self.config_home = self.config_home.expanduser().resolve()
+        self.vault_path = self.resolved_vault_path
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.config_home.mkdir(parents=True, exist_ok=True)
+        self.vault_path.mkdir(parents=True, exist_ok=True)
+        self.downloads_path.mkdir(parents=True, exist_ok=True)

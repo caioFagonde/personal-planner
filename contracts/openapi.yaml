@@ -1,0 +1,545 @@
+openapi: 3.1.0
+info:
+  title: Ascend Local API
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:8742
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Core health and capabilities
+      responses:
+        "200":
+          description: Core health report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /api/v1/today:
+    get:
+      operationId: getToday
+      summary: Today dashboard projection
+      responses:
+        "200":
+          description: Today dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Today"
+
+  /api/v1/tasks:
+    get:
+      operationId: listTasks
+      summary: List tasks
+      parameters:
+        - name: pending_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: List of tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+    post:
+      operationId: createTask
+      summary: Create task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreate"
+      responses:
+        "200":
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+
+  /api/v1/tasks/{task_id}/done:
+    post:
+      operationId: completeTask
+      summary: Mark task done
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task marked done
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "404":
+          description: Task not found
+
+  /api/v1/notes:
+    get:
+      operationId: listNotes
+      summary: List notes
+      responses:
+        "200":
+          description: List of notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Note"
+    post:
+      operationId: createNote
+      summary: Create note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteCreate"
+      responses:
+        "200":
+          description: Note created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+
+  /api/v1/notes/graph:
+    get:
+      operationId: getVaultGraph
+      summary: Vault link graph nodes and directed edges
+      responses:
+        "200":
+          description: Vault graph representation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultGraph"
+
+  /api/v1/notes/{note_id}/backlinks:
+    get:
+      operationId: getNoteBacklinks
+      summary: Incoming backlinks for a note
+      parameters:
+        - name: note_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of backlinks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NoteLink"
+
+  /api/v1/search:
+    get:
+      operationId: searchNotes
+      summary: Search notes
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Matching notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Note"
+
+  /api/v1/study:
+    get:
+      operationId: listStudySessions
+      summary: List study sessions
+      responses:
+        "200":
+          description: List of study sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StudySession"
+
+  /api/v1/study/start:
+    post:
+      operationId: startStudySession
+      summary: Start a study session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StudyStart"
+      responses:
+        "200":
+          description: Study session started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudySession"
+
+  /api/v1/study/stop:
+    post:
+      operationId: stopStudySession
+      summary: Stop active study session
+      responses:
+        "200":
+          description: Active study session stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudySession"
+
+  /api/v1/calendar/events:
+    get:
+      operationId: listCalendarEvents
+      summary: List calendar events
+      responses:
+        "200":
+          description: List of calendar events
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CalendarEvent"
+
+  /api/v1/files:
+    get:
+      operationId: listFiles
+      summary: List indexed files
+      responses:
+        "200":
+          description: List of file artifacts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FileArtifact"
+
+  /api/v1/ingestion/email:
+    post:
+      operationId: ingestEmail
+      summary: Auto digest email text into tasks and automatic calendar events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email_text]
+              properties:
+                email_text: {type: string}
+      responses:
+        "200":
+          description: Extracted tasks and calendar events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Task"
+                  events:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CalendarEvent"
+
+  /api/v1/sync/google/auth:
+    post:
+      operationId: authGoogle
+      summary: Store Google OAuth access and refresh tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_token, refresh_token]
+              properties:
+                access_token: {type: string}
+                refresh_token: {type: string}
+      responses:
+        "200":
+          description: Google OAuth configured successfully
+
+  /api/v1/sync/google/tasks:
+    post:
+      operationId: syncGoogleTasks
+      summary: Trigger Google Tasks synchronization
+      responses:
+        "200":
+          description: Synced Google Tasks payload
+
+  /api/v1/sync/status:
+    get:
+      operationId: getSyncStatus
+      summary: Sync adapters and transport status
+      responses:
+        "200":
+          description: Sync status map
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/sync/reconcile:
+    post:
+      operationId: reconcileSync
+      summary: Plan or execute sync reconciliation
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        "200":
+          description: Reconciliation plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationPlan"
+
+  /api/v1/sync/conflicts:
+    get:
+      operationId: getSyncConflicts
+      summary: Active unresolved sync conflicts
+      responses:
+        "200":
+          description: List of sync conflicts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SyncConflict"
+
+components:
+  schemas:
+    Health:
+      type: object
+      required: [status, version, capabilities]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        version: {type: string}
+        capabilities:
+          type: array
+          items: {type: string}
+        adapters:
+          type: object
+
+    Today:
+      type: object
+      required: [date, openTaskCount, recentNotes, studyMinutes]
+      properties:
+        date: {type: string, format: date}
+        openTaskCount: {type: integer, minimum: 0}
+        recentNotes:
+          type: array
+          items: {type: string}
+        studyMinutes: {type: integer, minimum: 0}
+        syncStatus: {type: string}
+        healthStatus: {type: string}
+        activeStudySubject: {type: string, nullable: true}
+
+    Task:
+      type: object
+      required: [id, title, status, priority, created_at, updated_at]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        status: {type: string, enum: [todo, in_progress, done]}
+        priority: {type: string, enum: [low, med, high]}
+        due_date: {type: string, nullable: true}
+        tags:
+          type: array
+          items: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    TaskCreate:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string}
+        priority: {type: string, enum: [low, med, high], default: med}
+        due_date: {type: string, nullable: true}
+        tags:
+          type: array
+          items: {type: string}
+
+    Note:
+      type: object
+      required: [id, title, path, tags, created_at, updated_at, content]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        path: {type: string}
+        tags:
+          type: array
+          items: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        content: {type: string}
+
+    NoteCreate:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string}
+        content: {type: string, default: ""}
+        tags:
+          type: array
+          items: {type: string}
+        filename: {type: string, nullable: true}
+
+    NoteLink:
+      type: object
+      required: [source_note_id, target_note_title, link_type]
+      properties:
+        source_note_id: {type: string}
+        target_note_title: {type: string}
+        target_note_id: {type: string, nullable: true}
+        link_type: {type: string}
+
+    VaultGraph:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: {type: string}
+              title: {type: string}
+              tags:
+                type: array
+                items: {type: string}
+        edges:
+          type: array
+          items:
+            type: object
+            required: [source, target, label]
+            properties:
+              source: {type: string}
+              target: {type: string}
+              label: {type: string}
+
+    StudySession:
+      type: object
+      required: [id, subject, duration_minutes, started_at]
+      properties:
+        id: {type: string}
+        subject: {type: string}
+        duration_minutes: {type: integer, minimum: 0}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time, nullable: true}
+        notes: {type: string, nullable: true}
+
+    StudyStart:
+      type: object
+      required: [subject]
+      properties:
+        subject: {type: string}
+        notes: {type: string, nullable: true}
+
+    CalendarEvent:
+      type: object
+      required: [id, summary, start_time, end_time, calendar_id, source]
+      properties:
+        id: {type: string}
+        summary: {type: string}
+        description: {type: string, nullable: true}
+        start_time: {type: string, format: date-time}
+        end_time: {type: string, format: date-time}
+        location: {type: string, nullable: true}
+        tags:
+          type: array
+          items: {type: string}
+        calendar_id: {type: string}
+        source: {type: string}
+
+    FileArtifact:
+      type: object
+      required: [id, path, filename, extension, size_bytes, mime_type]
+      properties:
+        id: {type: string}
+        path: {type: string}
+        filename: {type: string}
+        extension: {type: string}
+        size_bytes: {type: integer}
+        content_hash: {type: string, nullable: true}
+        mime_type: {type: string}
+        last_modified: {type: string, format: date-time}
+
+    IngestionJob:
+      type: object
+      required: [id, source_path, job_type, status, progress_percent]
+      properties:
+        id: {type: string}
+        source_path: {type: string}
+        job_type: {type: string, enum: [docling_document, ffmpeg_media]}
+        status: {type: string, enum: [pending, processing, completed, failed]}
+        progress_percent: {type: integer}
+        extracted_text: {type: string, nullable: true}
+        metadata_json: {type: string, nullable: true}
+        error_message: {type: string, nullable: true}
+
+    ReconciliationPlan:
+      type: object
+      required: [adapter_name, dry_run, actions, timestamp]
+      properties:
+        adapter_name: {type: string}
+        dry_run: {type: boolean}
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action_type, entity_path, details]
+            properties:
+              action_type: {type: string}
+              entity_path: {type: string}
+              remote_id: {type: string, nullable: true}
+              details: {type: string}
+        timestamp: {type: string, format: date-time}
+
+    SyncConflict:
+      type: object
+      required: [id, local_path, remote_id, conflict_path, detected_at, resolved]
+      properties:
+        id: {type: string}
+        local_path: {type: string}
+        remote_id: {type: string}
+        conflict_path: {type: string}
+        detected_at: {type: string, format: date-time}
+        resolved: {type: boolean}
+        resolution_notes: {type: string, nullable: true}

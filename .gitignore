@@ -1,0 +1,33 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage.xml
+htmlcov/
+
+# Local state and secrets
+.env
+.ascend/
+*.db
+*.db-shm
+*.db-wal
+secrets/
+
+# Android/Gradle
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Editors/OS
+.DS_Store
+.vscode/
+
+# Signing material
+*.jks
+*.keystore
+*.p12
