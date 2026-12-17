@@ -54,9 +54,11 @@ class CalendarSteward:
         gmail: GmailSendingAdapter,
         plan_calendar: str = "Ascend",
         timezone: str = "America/Sao_Paulo",
+        open_data: Any = None,
     ):
         self.calendar = calendar
         self.gmail = gmail
+        self.open_data = open_data
         self.plan_calendar = plan_calendar
         self.tz = ZoneInfo(timezone)
 
@@ -130,6 +132,8 @@ class CalendarSteward:
     ) -> datetime | None:
         for offset in range(SEARCH_DAYS + 1):
             day = (now + timedelta(days=offset)).date()
+            if self.open_data and self.open_data.holiday_on(day):
+                continue
             candidate = datetime.combine(day, band[0], self.tz)
             band_end = datetime.combine(day, band[1], self.tz)
             if candidate < now:
@@ -213,6 +217,10 @@ class CalendarSteward:
 
     def _email(self, to: str, now: datetime, report: StewardReport) -> None:
         lines = [f"Today, {now:%A %d %B}", ""]
+        if self.open_data:
+            from ascend.infrastructure.open_data import format_brief
+
+            lines += [format_brief(self.open_data.brief()), ""]
         lines += [f"  {when:>7}  {title}  [{cal}]" for when, title, cal in report.agenda] or [
             "  Nothing scheduled."
         ]
@@ -222,6 +230,11 @@ class CalendarSteward:
         if report.unplaced:
             lines += ["", "No free slot in the next week (still red):"]
             lines += [f"  {t} (was {a:%a %d %H:%M})" for t, a in report.unplaced]
+        if self.open_data:
+            feeds = self.open_data.headlines().get("feeds", [])
+            headlines = [f"  • {i['title']}  ({f['title']})" for f in feeds for i in f["items"][:3]]
+            if headlines:
+                lines += ["", "Headlines:", *headlines]
         lines += ["", "Mark a session red (Tomato) in Google Calendar to have it moved tomorrow."]
         moved = f" · {len(report.moved)} moved" if report.moved else ""
         self.gmail.send_email(

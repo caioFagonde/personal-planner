@@ -689,17 +689,64 @@ def net_scan() -> None:
         )
 
 
-# --- Weather Command (Raijin) ---
+# --- Weather & public data (Open-Meteo, Nager.Date, Frankfurter, RSS) ---
 @app.command(name="weather")
-def weather(location: str = typer.Argument("Local", help="Location name")) -> None:
-    """Zero-API key live weather status (Raijin)."""
-    services = AscendServices()
-    report = services.get_weather(location)
-    console.print(f"[bold green]RAIJIN WEATHER REPORT :: {report.location.upper()}[/bold green]")
-    console.print(f"  Condition  : [bold green]{report.condition}[/bold green]")
-    console.print(f"  Temperature: [bold green]{report.temperature_c}°C[/bold green]")
-    console.print(f"  Humidity   : [green]{report.humidity_pct}%[/green]")
-    console.print(f"  Wind       : [green]{report.wind_kmh} km/h[/green]")
+def weather() -> None:
+    """Weather at your last reported location (Open-Meteo)."""
+    data = AscendServices().open_data.weather()
+    if data.get("status") != "ok":
+        console.print(f"[yellow]Weather unavailable:[/yellow] {data.get('error')}")
+        raise typer.Exit(1)
+    now, today = data["now"], data["today"]
+    console.print(f"[bold green]WEATHER :: {data['place'].upper()}[/bold green]")
+    console.print(
+        f"  Now   : {now['temp_c']:.0f}°C (feels {now['feels_c']:.0f}°C), {now['condition']}, "
+        f"humidity {now['humidity']}%, wind {now['wind_kmh']:.0f} km/h"
+    )
+    console.print(
+        f"  Today : {today['min_c']:.0f}–{today['max_c']:.0f}°C, {today['condition']}, "
+        f"rain {today['rain_pct']}%, UV {today['uv_max']:.0f}, "
+        f"sun {today['sunrise']}–{today['sunset']}"
+    )
+    console.print(
+        "  Next  : "
+        + "  ".join(f"{h['time']} {h['temp_c']:.0f}° {h['rain_pct']}%" for h in data["hours"][:8])
+    )
+
+
+@app.command(name="brief")
+def brief() -> None:
+    """Weather, air quality, today's holiday and exchange rates in one view."""
+    from ascend.infrastructure.open_data import format_brief
+
+    console.print(format_brief(AscendServices().open_data.brief()))
+
+
+@app.command(name="location")
+def location(
+    action: str = typer.Argument("show", help="show, or 'here' to set it from this machine's IP"),
+) -> None:
+    """Show or set the location used for weather and holidays."""
+    open_data = AscendServices().open_data
+    loc = open_data.locate_by_ip() if action == "here" else open_data.location()
+    if not loc:
+        console.print("No location yet. Open the phone app, or run 'ascend location here'.")
+        raise typer.Exit(1)
+    console.print(
+        f"{loc['name']}, {loc['region']} {loc['country_code']} "
+        f"({loc['lat']}, {loc['lon']}) via {loc['source']} at {loc['updated_at']}"
+    )
+
+
+@app.command(name="news")
+def news() -> None:
+    """Latest headlines from the feeds in ~/.config/ascend/feeds.txt."""
+    for feed in AscendServices().open_data.headlines().get("feeds", []):
+        console.print(f"\n[bold green]{feed['title']}[/bold green]")
+        if feed["status"] != "ok":
+            console.print(f"  [yellow]{feed.get('error')}[/yellow]")
+        for item in feed["items"]:
+            console.print(f"  • {item['title']}")
 
 
 # --- Amux Subcommands (amux) ---

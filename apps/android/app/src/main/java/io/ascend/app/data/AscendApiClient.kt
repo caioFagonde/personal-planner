@@ -14,8 +14,51 @@ class AscendApiClient(
         tasks = fetchTasks(),
         notes = fetchNotes(),
         events = fetchCalendarEvents(),
-        sessions = fetchAgenda(day)
+        sessions = fetchAgenda(day),
+        outside = runCatching { fetchBrief() }.getOrNull()
     )
+
+    fun reportLocation(lat: Double, lon: Double) {
+        httpRequest(
+            "POST", "/api/v1/location",
+            JSONObject().put("lat", lat).put("lon", lon).put("source", "phone").toString()
+        )
+    }
+
+    fun fetchBrief(): OutsideBrief {
+        val json = JSONObject(httpRequest("GET", "/api/v1/brief"))
+        val lines = mutableListOf<String>()
+        val weather = json.optJSONObject("weather")
+        var place = json.optJSONObject("location")?.optString("name").orEmpty()
+        if (weather != null && weather.optString("status") == "ok") {
+            place = weather.optString("place", place)
+            val now = weather.getJSONObject("now")
+            val today = weather.getJSONObject("today")
+            lines += "%.0f°C now · %s".format(now.getDouble("temp_c"), now.getString("condition"))
+            lines += "Today %.0f–%.0f°C · rain %d%% · UV %.0f".format(
+                today.getDouble("min_c"), today.getDouble("max_c"),
+                today.optInt("rain_pct"), today.optDouble("uv_max", 0.0)
+            )
+            lines += "Sun ${today.getString("sunrise")}–${today.getString("sunset")}"
+            val hours = weather.getJSONArray("hours")
+            val rainy = List(hours.length()) { hours.getJSONObject(it) }
+                .filter { it.optInt("rain_pct") >= 60 }.map { it.getString("time") }
+            if (rainy.isNotEmpty()) lines += "Rain likely ${rainy.take(5).joinToString(", ")}"
+        } else {
+            lines += "Weather unavailable: ${weather?.optString("error").orEmpty()}"
+        }
+        json.optJSONObject("air")?.takeIf { it.optString("status") == "ok" }?.let {
+            lines += "Air: AQI ${it.optInt("us_aqi")} (${it.optString("band")})"
+        }
+        if (!json.isNull("holiday_today")) lines += "Holiday: ${json.getString("holiday_today")}"
+        json.optJSONObject("fx")?.takeIf { it.optString("status") == "ok" }?.let { fx ->
+            val rates = fx.getJSONObject("per_unit")
+            lines += rates.keys().asSequence().joinToString("  ") { cur ->
+                "1 $cur = %.2f ${fx.getString("base")}".format(rates.getDouble(cur))
+            }
+        }
+        return OutsideBrief(place, lines)
+    }
 
     fun fetchAgenda(day: String): List<PlanSession> =
         JSONArray(httpRequest("GET", "/api/v1/agenda?day=$day")).mapObjects { json ->

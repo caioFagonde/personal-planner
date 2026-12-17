@@ -17,6 +17,8 @@ class TodayViewModel(
     private val _uiState = MutableStateFlow<TodayUiState>(TodayUiState.Loading)
     val uiState: StateFlow<TodayUiState> = _uiState.asStateFlow()
 
+    var locationProvider: (() -> Pair<Double, Double>?)? = null
+
     private val _day = MutableStateFlow(LocalDate.now())
     val day: StateFlow<LocalDate> = _day.asStateFlow()
 
@@ -25,6 +27,9 @@ class TodayViewModel(
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = TodayUiState.Loading
+            locationProvider?.invoke()?.let { (lat, lon) ->
+                runCatching { apiClient.reportLocation(lat, lon) }
+            }
             _uiState.value = try {
                 TodayUiState.Success(apiClient.fetchWorkspace(_day.value.toString()))
             } catch (e: Exception) {

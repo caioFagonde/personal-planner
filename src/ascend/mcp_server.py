@@ -203,6 +203,18 @@ def mark_session(event_id: str, status: str) -> dict[str, Any]:
     return services().set_plan_session_status(event_id, status)
 
 
+@server.tool()
+def world_brief() -> dict[str, Any]:
+    """Where the user is, weather (now, today, next hours), air quality, today's holiday, FX."""
+    return services().open_data.brief()
+
+
+@server.tool()
+def headlines() -> dict[str, Any]:
+    """Latest items from the user's RSS feeds (~/.config/ascend/feeds.txt)."""
+    return services().open_data.headlines()
+
+
 # --- AWS ---
 
 

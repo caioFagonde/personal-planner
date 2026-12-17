@@ -43,10 +43,16 @@ data class PlanSession(
     val status: String
 )
 
+data class OutsideBrief(
+    val place: String,
+    val lines: List<String>
+)
+
 data class WorkspaceSnapshot(
     val today: TodayDashboardData,
     val tasks: List<TaskData>,
     val notes: List<NoteData>,
     val events: List<CalendarEventData>,
-    val sessions: List<PlanSession>
+    val sessions: List<PlanSession>,
+    val outside: OutsideBrief?
 )

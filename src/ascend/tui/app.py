@@ -925,6 +925,16 @@ class AscendApp(App[None]):
                 Static(f"[yellow]Google Calendar unavailable:[/yellow] {exc}"),
             ]
         container.mount(Container(*session_widgets, classes="panel"))
+
+        from ascend.infrastructure.open_data import format_brief
+
+        container.mount(
+            Container(
+                Static("OUTSIDE :: WEATHER · AIR · HOLIDAY · FX", classes="eyebrow"),
+                Static(format_brief(self.services.open_data.brief())),
+                classes="panel",
+            )
+        )
         container.mount(AsciiActivityWidget(classes="ascii-widget"))
 
         if dashboard.activeStudySubject:

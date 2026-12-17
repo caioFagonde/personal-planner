@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     llama_model: str | None = None
     syncthing_url: str = "http://127.0.0.1:8384"
 
+    open_meteo_url: str = "https://api.open-meteo.com/v1/forecast"
+    air_quality_url: str = "https://air-quality-api.open-meteo.com/v1/air-quality"
+    holidays_url: str = "https://date.nager.at/api/v3/PublicHolidays"
+    fx_url: str = "https://api.frankfurter.app/latest"
+    reverse_geocode_url: str = "https://nominatim.openstreetmap.org/reverse"
+    ip_geolocation_url: str = "https://ipwho.is/"
+    fx_base: str = "BRL"
+    fx_symbols: str = "USD,EUR"
+
     aws_profile: str | None = None
     aws_credit_total: float = 100.0
 

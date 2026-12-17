@@ -125,6 +125,34 @@ def api_agenda_status(event_id: str, request: SessionStatusRequest) -> dict[str,
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+class LocationRequest(BaseModel):
+    lat: float
+    lon: float
+    source: str = "phone"
+
+
+@app.post("/api/v1/location")
+def api_set_location(request: LocationRequest) -> dict[str, Any]:
+    """Clients (the phone) report where the user is; weather and holidays follow it."""
+    return services.open_data.set_location(request.lat, request.lon, request.source)
+
+
+@app.get("/api/v1/brief")
+def api_brief() -> dict[str, Any]:
+    """Location, weather, air quality, today's holiday and exchange rates."""
+    return services.open_data.brief()
+
+
+@app.get("/api/v1/headlines")
+def api_headlines() -> dict[str, Any]:
+    return services.open_data.headlines()
+
+
+@app.get("/api/v1/holidays")
+def api_holidays(year: int | None = None) -> dict[str, Any]:
+    return services.open_data.holidays(year)
+
+
 @app.get("/api/v1/tasks", response_model=list[Task])
 async def list_tasks(pending_only: bool = False) -> list[Task]:
     return services.list_tasks(pending_only=pending_only)

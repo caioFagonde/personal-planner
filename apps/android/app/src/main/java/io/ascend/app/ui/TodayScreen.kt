@@ -56,6 +56,7 @@ fun TodayScreen(viewModel: TodayViewModel) {
                     MobileTab.TODAY -> TodayContent(
                         current.snapshot.today,
                         current.snapshot.sessions,
+                        current.snapshot.outside,
                         day,
                         viewModel::shiftDay,
                         viewModel::markSession,
@@ -87,6 +88,7 @@ private fun TerminalBanner() {
 private fun TodayContent(
     data: TodayDashboardData,
     sessions: List<PlanSession>,
+    outside: OutsideBrief?,
     day: java.time.LocalDate,
     shiftDay: (Long) -> Unit,
     mark: (String, String) -> Unit,
@@ -106,6 +108,9 @@ private fun TodayContent(
             }
         }
         if (sessions.isEmpty()) item { TerminalPanel("SESSIONS", "No plan sessions") }
+        outside?.let { brief ->
+            item { TerminalPanel("OUTSIDE · ${brief.place.uppercase()}", brief.lines.joinToString("\n")) }
+        }
         items(sessions, key = { it.id }) { session -> SessionRow(session, mark) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

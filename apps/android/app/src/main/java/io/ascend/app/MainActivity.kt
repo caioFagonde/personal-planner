@@ -1,9 +1,14 @@
 package io.ascend.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import io.ascend.app.ui.TodayScreen
 import io.ascend.app.ui.TodayViewModel
 import io.ascend.app.ui.theme.AscendTheme
@@ -11,12 +16,36 @@ import io.ascend.app.ui.theme.AscendTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: TodayViewModel by viewModels()
 
+    private val locationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) viewModel.refresh()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        viewModel.locationProvider = ::lastKnownLocation
+        if (!hasLocationPermission()) {
+            locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
         setContent {
             AscendTheme {
                 TodayScreen(viewModel = viewModel)
             }
         }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Freshest cached fix from any provider; null without permission or a fix. */
+    @Suppress("MissingPermission")
+    private fun lastKnownLocation(): Pair<Double, Double>? {
+        if (!hasLocationPermission()) return null
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        return manager.getProviders(true)
+            .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+            ?.let { it.latitude to it.longitude }
     }
 }

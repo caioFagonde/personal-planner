@@ -98,8 +98,6 @@ from ascend.infrastructure.extended_tools import (
     PastelColorManipulator,
     PeriodicTableExplorer,
     QalculateMathAdapter,
-    RaijinWeatherAdapter,
-    RSSFeedReader,
     SparklineGenerator,
     VisidataInspector,
     WatsonTimeTracker,
@@ -156,10 +154,11 @@ class AscendServices:
 
         self.space_adapter = DeepSpaceAdapter()
         self.network_adapter = NetworkScannerAdapter()
-        self.weather_adapter = RaijinWeatherAdapter()
+        from ascend.infrastructure.open_data import OpenDataService
+
+        self.open_data = OpenDataService(self.settings)
         self.agent_pool = ParallelAgentPool()
         self.grpc_adapter = GrpcClientAdapter()
-        self.rss_reader = RSSFeedReader()
         self.media_player = DeezerPlayerAdapter()
 
         self.art_timer = ArtTimerAdapter()
@@ -672,7 +671,9 @@ class AscendServices:
     def _steward(self) -> Any:
         from ascend.infrastructure.calendar_steward import CalendarSteward
 
-        return CalendarSteward(self.google_calendar_adapter, self.gmail_adapter)
+        return CalendarSteward(
+            self.google_calendar_adapter, self.gmail_adapter, open_data=self.open_data
+        )
 
     def run_calendar_steward(self, apply: bool = False, now: datetime | None = None) -> Any:
         return self._steward().run(apply=apply, now=now)
@@ -734,7 +735,18 @@ class AscendServices:
         return self.network_adapter.scan_subnet()
 
     def get_weather(self, location: str = "Local") -> WeatherReport:
-        return self.weather_adapter.get_weather(location)
+        """Current weather at the last reported location (the location argument is ignored)."""
+        data = self.open_data.weather()
+        if data.get("status") != "ok":
+            raise RuntimeError(data.get("error", "weather unavailable"))
+        now = data["now"]
+        return WeatherReport(
+            location=data["place"],
+            temperature_c=now["temp_c"],
+            condition=now["condition"],
+            humidity_pct=int(now["humidity"]),
+            wind_kmh=now["wind_kmh"],
+        )
 
     def list_parallel_agents(self) -> list[ParallelAgent]:
         return self.agent_pool.list_agents()
@@ -746,10 +758,17 @@ class AscendServices:
         return self.grpc_adapter.inspect_endpoint(endpoint)
 
     def list_rss_feeds(self) -> list[RSSFeed]:
-        return self.rss_reader.list_feeds()
+        feeds = self.open_data.headlines().get("feeds", [])
+        return [RSSFeed(title=f["title"], url=f["url"], unread_count=len(f["items"])) for f in feeds]
 
     def get_rss_feed_items(self, feed_title: str) -> list[RSSItem]:
-        return self.rss_reader.get_items(feed_title)
+        for feed in self.open_data.headlines().get("feeds", []):
+            if feed["title"].lower() == feed_title.lower():
+                return [
+                    RSSItem(title=i["title"], link=i["link"], published="", summary="")
+                    for i in feed["items"]
+                ]
+        return []
 
     def get_media_status(self) -> MediaPlayerStatus:
         return self.media_player.get_status()
