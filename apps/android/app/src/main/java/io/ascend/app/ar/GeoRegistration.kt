@@ -1,6 +1,6 @@
 package io.ascend.app.ar
 
-import io.ascend.app.geo.PositionKalmanFilter
+import io.ascend.app.geo.Geodesy
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -56,17 +56,12 @@ class GeoRegistration(
 
     val hasOrigin: Boolean get() = !originLat.isNaN()
 
-    /** ENU metres relative to the registration origin (set by the first fix). */
-    fun toEnu(lat: Double, lon: Double, alt: Double?): DoubleArray {
-        val north = (lat - originLat) * PositionKalmanFilter.METRES_PER_DEG_LAT
-        val east = (lon - originLon) * PositionKalmanFilter.METRES_PER_DEG_LAT * cos(Math.toRadians(originLat))
-        return doubleArrayOf(east, north, (alt ?: originAlt) - originAlt)
-    }
+    /** Exact ellipsoidal ENU metres relative to the registration origin (set by the first fix). */
+    fun toEnu(lat: Double, lon: Double, alt: Double?): DoubleArray =
+        Geodesy.enu(originLat, originLon, originAlt, lat, lon, alt ?: originAlt)
 
-    fun toLatLon(e: Double, n: Double): DoubleArray = doubleArrayOf(
-        originLat + n / PositionKalmanFilter.METRES_PER_DEG_LAT,
-        originLon + e / (PositionKalmanFilter.METRES_PER_DEG_LAT * cos(Math.toRadians(originLat))),
-    )
+    /** Geodetic (lat, lon, h) of an ENU offset from the origin. */
+    fun toLatLon(e: Double, n: Double, u: Double = 0.0): DoubleArray = Geodesy.fromEnu(originLat, originLon, originAlt, e, n, u)
 
     fun addFix(arX: Double, arY: Double, arZ: Double, lat: Double, lon: Double, alt: Double?, accuracyM: Double, timeMs: Long) {
         if (!hasOrigin) {
@@ -144,9 +139,15 @@ class GeoRegistration(
             up += w * ((alt - originAlt) - p.arY); upW += w
         }
         val sigmaTheta = sqrt(varTheta)
-        // position error: mean-fix noise plus the lever arm of the heading error across the walked extent
+        // GNSS errors are strongly correlated in time (multipath, especially indoors), so fixes taken
+        // standing still are not independent. Count roughly independent samples as distinct 8 m cells
+        // walked through plus one per five minutes, and never claim better than that.
+        val cells = pairs.map { Math.floorDiv(it.ax.toLong(), 8L) to Math.floorDiv(it.ay.toLong(), 8L) }.toSet().size
+        val minutes = (pairs.last().timeMs - pairs.first().timeMs) / 300_000.0
+        val nEff = max(1.0, cells + minutes)
+        val medianSigma = pairs.map { it.sigma }.sorted()[pairs.size / 2]
         val extent = sqrt(info / sw)
-        val sigmaPos = sqrt(1.0 / sw + (sigmaTheta * extent).let { it * it })
+        val sigmaPos = sqrt((medianSigma * medianSigma) / nEff + (sigmaTheta * extent).let { it * it })
         return Solution(theta, tE, tN, if (upW > 0) up / upW else 0.0, Math.toDegrees(sigmaTheta), sigmaPos, pairs.size)
     }
 

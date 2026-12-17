@@ -12,6 +12,7 @@ dependencies = [
   "jinja2>=3.1",
   "mcp>=1.2",
   "pydantic-settings>=2.6",
+  "pyproj>=3.6",
   "skyfield>=1.55",
   "sqlalchemy>=2.0",
   "textual>=1.0",

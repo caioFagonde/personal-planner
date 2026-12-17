@@ -318,18 +318,19 @@ class AscendServices:
 
     def notes_near(self, lat: float, lon: float, radius_m: float = 1000) -> list[dict[str, Any]]:
         """Geotagged notes within radius_m, nearest first, with distance and bearing."""
-        from ascend.infrastructure.geo import bearing_deg, haversine_m
+        from ascend.infrastructure.geo import geodesic, project
 
         rows = []
         for note in self.note_repo.list_geotagged():
             assert note.geo is not None
-            distance = haversine_m(lat, lon, note.geo.lat, note.geo.lon)
+            distance, azimuth = geodesic(lat, lon, note.geo.lat, note.geo.lon)
             if distance <= radius_m:
                 rows.append(
                     {
                         **note.model_dump(mode="json"),
                         "distance_m": round(distance, 1),
-                        "bearing_deg": round(bearing_deg(lat, lon, note.geo.lat, note.geo.lon), 1),
+                        "bearing_deg": round(azimuth, 1),
+                        "projected": project(note.geo.lat, note.geo.lon),
                     }
                 )
         return sorted(rows, key=lambda r: r["distance_m"])

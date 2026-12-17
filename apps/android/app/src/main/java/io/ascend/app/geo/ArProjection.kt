@@ -8,11 +8,8 @@ object ArProjection {
     data class ScreenPoint(val x: Float, val y: Float, val inFront: Boolean)
 
     /** East/north/up offset in metres from one WGS84 point to another (flat earth, < few km). */
-    fun enu(fromLat: Double, fromLon: Double, fromAlt: Double, toLat: Double, toLon: Double, toAlt: Double): DoubleArray {
-        val north = (toLat - fromLat) * PositionKalmanFilter.METRES_PER_DEG_LAT
-        val east = (toLon - fromLon) * PositionKalmanFilter.METRES_PER_DEG_LAT * cos(Math.toRadians(fromLat))
-        return doubleArrayOf(east, north, toAlt - fromAlt)
-    }
+    fun enu(fromLat: Double, fromLon: Double, fromAlt: Double, toLat: Double, toLon: Double, toAlt: Double): DoubleArray =
+        Geodesy.enu(fromLat, fromLon, fromAlt, toLat, toLon, toAlt)
 
     /**
      * Project a true-north ENU vector onto the screen.

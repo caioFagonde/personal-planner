@@ -54,6 +54,15 @@ class GeoRegistrationTest {
     }
 
     @Test
+    fun standingStillDoesNotClaimPrecision() {
+        val reg = GeoRegistration()
+        repeat(120) { i -> reg.addFix(0.01 * (i % 3), 1.5, 0.0, lat0, lon0, 760.0, 10.0, i * 3000L) }
+        repeat(5) { reg.addCompass(0.0, 0.0) }
+        val sol = reg.solve()!!
+        assertTrue("sigmaPos ${sol.sigmaPosM}", sol.sigmaPosM > 4.0)
+    }
+
+    @Test
     fun roundTripArEnu() {
         val sol = GeoRegistration.Solution(0.6, 5.0, -3.0, 10.0, 1.0, 1.0, 10)
         val ar = GeoRegistration.enuToAr(sol, 20.0, 15.0, 12.0)

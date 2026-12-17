@@ -196,6 +196,14 @@ async def create_note(req: NoteCreateRequest) -> Note:
     )
 
 
+@app.get("/api/v1/geo/project")
+def geo_project(lat: float, lon: float) -> dict[str, Any]:
+    """Auto-selected metric projection for a point (SIRGAS 2000 / UTM in Brazil, else WGS 84 / UTM)."""
+    from ascend.infrastructure.geo import project
+
+    return project(lat, lon)
+
+
 @app.get("/api/v1/notes/nearby")
 def notes_nearby(lat: float, lon: float, radius_m: float = 1000) -> list[dict[str, Any]]:
     """Geotagged notes within radius_m of a point, nearest first (for the AR view)."""

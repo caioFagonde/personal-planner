@@ -59,29 +59,9 @@ fun NoteCreateScreen(presetGeo: JSONObject? = null, onDone: (saved: Boolean) -> 
         focusedLabelColor = PhosphorGreen, unfocusedLabelColor = MutedGreen, cursorColor = PhosphorGreen
     )
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("NEW NOTE", color = PhosphorGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-        OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
-        OutlinedTextField(body, { body = it }, label = { Text("Note") }, minLines = 5,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
-        OutlinedTextField(tags, { tags = it }, label = { Text("Tags (comma separated)") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(geotag, { geotag = it }, colors = CheckboxDefaults.colors(checkedColor = PhosphorGreen, uncheckedColor = MutedGreen))
-            val status = when {
-                !geotag -> "Not geotagged"
-                presetGeo != null -> "Placed in AR ± %.0f m".format(presetGeo.optDouble("accuracy_m", 0.0))
-                fix == null -> "Waiting for a location fix…"
-                else -> "Geotag ± %.0f m%s".format(fix!!.accuracyM, if (fix!!.accuracyM > 10) " (stand still to improve)" else "")
-            }
-            Text(status, color = if (geotag && (fix?.accuracyM ?: 99.0) > 15) Amber else MutedGreen,
-                fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-        }
-
-        error?.let { Text(it, color = Amber, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
-
+        // actions on top so the keyboard never hides them
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TerminalButton(if (saving) "SAVING…" else "SAVE", true, Modifier.weight(1f)) {
                 if (saving || title.isBlank()) return@TerminalButton
@@ -110,5 +90,26 @@ fun NoteCreateScreen(presetGeo: JSONObject? = null, onDone: (saved: Boolean) -> 
             }
             TerminalButton("CANCEL", false, Modifier.weight(1f)) { onDone(false) }
         }
+        OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
+        OutlinedTextField(body, { body = it }, label = { Text("Note") }, minLines = 5,
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
+        OutlinedTextField(tags, { tags = it }, label = { Text("Tags (comma separated)") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors, shape = RectangleShape)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(geotag, { geotag = it }, colors = CheckboxDefaults.colors(checkedColor = PhosphorGreen, uncheckedColor = MutedGreen))
+            val status = when {
+                !geotag -> "Not geotagged"
+                presetGeo != null -> "Placed in AR ± %.0f m".format(presetGeo.optDouble("accuracy_m", 0.0))
+                fix == null -> "Waiting for a location fix…"
+                else -> "Geotag ± %.0f m%s".format(fix!!.accuracyM, if (fix!!.accuracyM > 10) " (stand still to improve)" else "")
+            }
+            Text(status, color = if (geotag && (fix?.accuracyM ?: 99.0) > 15) Amber else MutedGreen,
+                fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        }
+
+        error?.let { Text(it, color = Amber, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+
     }
 }

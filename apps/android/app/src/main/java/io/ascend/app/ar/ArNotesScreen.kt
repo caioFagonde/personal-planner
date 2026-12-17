@@ -55,7 +55,7 @@ private const val NEW_NOTE_ANCHOR = "__new_note__"
 
 private sealed interface ArAvailability {
     data object Checking : ArAvailability
-    data class Ready(val session: Session) : ArAvailability
+    data class Ready(val runtime: ArRuntime) : ArAvailability
     data class Unsupported(val reason: String) : ArAvailability
 }
 
@@ -87,11 +87,11 @@ fun ArNotesScreen(onCreateNoteAt: (JSONObject) -> Unit) {
         }
         availability = try {
             when {
-                check == ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArAvailability.Ready(Session(context))
+                check == ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArAvailability.Ready(ArRuntime.obtain(context))
                 check.isSupported -> {
                     val status = ArCoreApk.getInstance().requestInstall(activity, !installRequested)
                     installRequested = true
-                    if (status == ArCoreApk.InstallStatus.INSTALLED) ArAvailability.Ready(Session(context))
+                    if (status == ArCoreApk.InstallStatus.INSTALLED) ArAvailability.Ready(ArRuntime.obtain(context))
                     else ArAvailability.Checking // returns here on resume after the Play Store
                 }
                 else -> ArAvailability.Unsupported("ARCore is not supported on this phone")
@@ -110,24 +110,25 @@ fun ArNotesScreen(onCreateNoteAt: (JSONObject) -> Unit) {
                 fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(4.dp))
             SensorArNotesScreen()
         }
-        is ArAvailability.Ready -> ArCoreNotes(a.session, onCreateNoteAt)
+        is ArAvailability.Ready -> ArCoreNotes(a.runtime, onCreateNoteAt)
     }
 }
 
 @Composable
-private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) {
+private fun ArCoreNotes(runtime: ArRuntime, onCreateNoteAt: (JSONObject) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val engine = remember { ArEngine(context, session) }
+    val session = runtime.session
+    val engine = runtime.engine
     val tracker = remember { LocationTracker(context) }
     val orientation = remember { OrientationTracker(context) }
-    val registration = remember { GeoRegistration() }
-    var solution by remember { mutableStateOf<GeoRegistration.Solution?>(null) }
+    val registration = runtime.registration
+    val solutionState by runtime.solution.collectAsState()
     var notes by remember { mutableStateOf<List<NearbyNote>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<NearbyNote?>(null) }
-    val placed = remember { HashMap<String, FloatArray>() } // id -> AR position we anchored at
-    val noteHeight = remember { HashMap<String, Float>() } // id -> AR y fixed at first placement
+    val placed = runtime.placed
+    val noteHeight = runtime.noteHeight
     val smoothers = remember { HashMap<String, Pair<OneEuroFilter, OneEuroFilter>>() }
     val layout = remember { LabelLayout() }
     var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
@@ -149,8 +150,7 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
             tracker.stop()
             orientation.stop()
             glView?.onPause()
-            session.pause()
-            session.close()
+            session.pause() // paused, not closed: the world frame and anchors survive tab switches
         }
     }
 
@@ -184,13 +184,27 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
                 )
             }
             val now = System.nanoTime()
-            registration.solve()?.let { target -> solution = GeoRegistration.approach(solution, target, (now - last) / 1e9) }
+            registration.solve()?.let { target -> runtime.solution.value = GeoRegistration.approach(runtime.solution.value, target, (now - last) / 1e9) }
             last = now
 
-            val sol = solution ?: continue
+            runtime.pendingExact?.let { (ll, pos) ->
+                notes.firstOrNull { n -> n.note.lat != null && kotlin.math.abs(n.note.lat - ll[0]) < 1e-9 && kotlin.math.abs(n.note.lon!! - ll[1]) < 1e-9 }
+                    ?.let { n ->
+                        runtime.exact[n.note.id] = pos
+                        engine.removeAnchor(NEW_NOTE_ANCHOR)
+                        engine.placeAnchor(n.note.id, pos)
+                        placed[n.note.id] = pos
+                        runtime.pendingExact = null
+                    }
+            }
+            val sol = runtime.solution.value ?: continue
             if (f == null || !f.tracking) continue
             for (nearby in notes) {
                 val note = nearby.note
+                if (note.id in runtime.exact) {
+                    if (!engine.hasAnchor(note.id)) engine.placeAnchor(note.id, runtime.exact.getValue(note.id))
+                    continue
+                }
                 val lat = note.lat ?: continue
                 val lon = note.lon ?: continue
                 val enu = registration.toEnu(lat, lon, note.altM)
@@ -215,7 +229,7 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
     // nearby notes around the registered position (or the raw fix before registration)
     LaunchedEffect(Unit) {
         while (true) {
-            val sol = solution
+            val sol = runtime.solution.value
             val f = engine.state.value
             val here = if (sol != null && f != null && registration.hasOrigin) {
                 val enu = GeoRegistration.arToEnu(sol, f.cameraPos[0].toDouble(), f.cameraPos[1].toDouble(), f.cameraPos[2].toDouble())
@@ -224,7 +238,7 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
             if (here != null) {
                 val result = withContext(Dispatchers.IO) { runCatching { AscendApiClient().fetchNearbyNotes(here[0], here[1], RADIUS_M) } }
                 result.onSuccess { notes = it; error = null }.onFailure { error = it.message }
-                delay(20_000)
+                delay(if (runtime.pendingExact != null) 2_000 else 20_000)
             } else delay(1_000)
         }
     }
@@ -232,13 +246,14 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
     // long-press on a surface: place a new note exactly there
     LaunchedEffect(Unit) {
         engine.hits.collect { hit ->
-            val sol = solution ?: run { error = "Walk a few metres first so AR can find north"; return@collect }
+            val sol = runtime.solution.value ?: run { error = "Walk a few metres first so AR can find north"; return@collect }
             val enu = GeoRegistration.arToEnu(sol, hit[0].toDouble(), hit[1].toDouble(), hit[2].toDouble())
-            val ll = registration.toLatLon(enu[0], enu[1])
+            val ll = registration.toLatLon(enu[0], enu[1], enu[2])
             engine.placeAnchor(NEW_NOTE_ANCHOR, hit)
+            runtime.pendingExact = ll to hit
             onCreateNoteAt(
                 JSONObject().put("lat", ll[0]).put("lon", ll[1])
-                    .put("alt_m", registration.originAlt + enu[2])
+                    .put("alt_m", ll[2])
                     .put("accuracy_m", sol.sigmaPosM)
             )
         }
@@ -340,13 +355,14 @@ private fun ArCoreNotes(session: Session, onCreateNoteAt: (JSONObject) -> Unit) 
             when {
                 f == null -> append("Starting camera…")
                 !f.tracking -> append(f.failure ?: "Tracking…")
-                solution == null -> append("Tracking · walk a few metres to find north")
-                else -> solution?.let { append("heading ±%.0f° · position ±%.0f m · %d notes".format(it.sigmaThetaDeg, it.sigmaPosM, notes.size)) }
+                solutionState == null -> append("Tracking · walk a few metres to find north")
+                else -> solutionState?.let { append("heading ±%.0f° · position ±%.0f m · %d notes".format(it.sigmaThetaDeg, it.sigmaPosM, notes.size)) }
             }
+            f?.let { append(" · anchors ${it.anchors.size}/${placed.size}") }
             append(" · long-press a surface to add a note")
             error?.let { append("\n$it") }
         }
-        val good = solution?.let { it.sigmaThetaDeg < 6 && it.sigmaPosM < 8 } ?: false
+        val good = solutionState?.let { it.sigmaThetaDeg < 6 && it.sigmaPosM < 8 } ?: false
         Text(status, color = if (good) PhosphorGreen else Amber, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().background(SurfaceBg.copy(alpha = 0.75f)).padding(8.dp))
 

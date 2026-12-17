@@ -20,6 +20,7 @@ class PositionKalmanFilter(
 ) {
     private var originLat = 0.0
     private var originLon = 0.0
+    private var metresPerDegLat = METRES_PER_DEG_LAT
     private var metresPerDegLon = 0.0
     private var lastTimeMs = 0L
     private var initialised = false
@@ -49,7 +50,7 @@ class PositionKalmanFilter(
         if (!initialised) {
             originLat = lat
             originLon = lon
-            metresPerDegLon = METRES_PER_DEG_LAT * cos(Math.toRadians(lat))
+            Geodesy.metresPerDegree(lat).let { metresPerDegLat = it[0]; metresPerDegLon = it[1] }
             east.init(0.0, r)
             north.init(0.0, r)
             lastTimeMs = timeMs
@@ -60,7 +61,7 @@ class PositionKalmanFilter(
             east.predict(dt, accelerationNoise)
             north.predict(dt, accelerationNoise)
             east.correct((lon - originLon) * metresPerDegLon, r)
-            north.correct((lat - originLat) * METRES_PER_DEG_LAT, r)
+            north.correct((lat - originLat) * metresPerDegLat, r)
         }
         if (altM != null) {
             val ra = max(altAccuracyM ?: (accuracyM * 2), 2.0).let { it * it }
@@ -79,7 +80,7 @@ class PositionKalmanFilter(
     }
 
     fun estimate(): Estimate = Estimate(
-        lat = originLat + north.x / METRES_PER_DEG_LAT,
+        lat = originLat + north.x / metresPerDegLat,
         lon = originLon + east.x / metresPerDegLon,
         altM = if (hasAlt) alt else null,
         accuracyM = kotlin.math.sqrt((east.pxx + north.pxx) / 2),

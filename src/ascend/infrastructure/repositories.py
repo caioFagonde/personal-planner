@@ -223,8 +223,16 @@ class SQLiteNoteRepository:
             )
             geo = _geo_from_frontmatter(metadata)
             if geo:
-                note.geo = geo
-                self._upsert_geo(session, note_id, geo)
+                existing_geo = session.get(NoteGeoTagModel, note_id)
+                moved = existing_geo is None or (
+                    abs(existing_geo.lat - geo.lat) > 1e-7 or abs(existing_geo.lon - geo.lon) > 1e-7
+                )
+                if moved:
+                    # frontmatter only carries position; keep accuracy/heading recorded at capture
+                    if existing_geo is not None:
+                        geo.accuracy_m, geo.heading_deg = existing_geo.accuracy_m, existing_geo.heading_deg
+                    self._upsert_geo(session, note_id, geo)
+                note.geo = self._geo_map(session).get(note_id) if not moved else geo
             tags_str = ",".join(tags)
             model = (
                 session.query(NoteModel).filter(NoteModel.id == note_id).first() or existing_by_path

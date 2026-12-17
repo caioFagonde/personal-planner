@@ -43,7 +43,7 @@ class ArProjectionTest {
     fun enuOffsets() {
         val v = ArProjection.enu(-23.66, -46.53, 760.0, -23.66 + 0.001, -46.53, 765.0)
         assertEquals(0.0, v[0], 1e-6)
-        assertEquals(111.32, v[1], 0.01)
-        assertEquals(5.0, v[2], 1e-9)
+        assertEquals(110.75, v[1], 0.05) // WGS84 meridional arc at 23.66 S
+        assertEquals(5.0, v[2], 0.01)
     }
 }
