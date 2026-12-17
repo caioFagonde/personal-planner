@@ -12,6 +12,9 @@ def _data_home() -> Path:
     return base / "ascend"
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
 def _config_home() -> Path:
     base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     return base / "ascend"
@@ -25,7 +28,13 @@ class Settings(BaseSettings):
     overridden with an ASCEND_* environment variable or .env entry.
     """
 
-    model_config = SettingsConfigDict(env_prefix="ASCEND_", env_file=".env", extra="ignore")
+    # .env is read from the repository and the config dir, not the working directory,
+    # so the globally installed `ascend` command behaves the same from any folder.
+    model_config = SettingsConfigDict(
+        env_prefix="ASCEND_",
+        env_file=(_REPO_ROOT / ".env", _config_home() / ".env"),
+        extra="ignore",
+    )
 
     home: Path = Field(default_factory=_data_home)
     config_home: Path = Field(default_factory=_config_home)
@@ -42,6 +51,9 @@ class Settings(BaseSettings):
     llama_base_url: str = "http://127.0.0.1:8080"
     llama_model: str | None = None
     syncthing_url: str = "http://127.0.0.1:8384"
+
+    aws_profile: str | None = None
+    aws_credit_total: float = 100.0
 
     @property
     def database_path(self) -> Path:
@@ -62,6 +74,10 @@ class Settings(BaseSettings):
     @property
     def downloads_path(self) -> Path:
         return self.home / "downloads"
+
+    @property
+    def aws_snapshot_path(self) -> Path:
+        return self.home / "aws"
 
     def ensure_directories(self) -> None:
         self.home = self.home.expanduser().resolve()

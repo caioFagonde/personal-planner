@@ -668,6 +668,24 @@ class AscendServices:
         return plan
 
     # --- System Tools (bpytop, tmux, tldr, pet, taskwarrior) ---
+    # --- AWS inventory ---
+    def take_aws_snapshot(self, with_costs: bool = True) -> dict[str, Any]:
+        from ascend.infrastructure.aws_inventory import AwsInventoryCollector
+
+        collector = AwsInventoryCollector(
+            self.settings.aws_snapshot_path,
+            profile=self.settings.aws_profile,
+            credit_total=self.settings.aws_credit_total,
+        )
+        snapshot = collector.collect(with_costs=with_costs)
+        collector.save(snapshot)
+        return snapshot
+
+    def get_aws_snapshot(self) -> dict[str, Any] | None:
+        from ascend.infrastructure.aws_inventory import load_latest_snapshot
+
+        return load_latest_snapshot(self.settings.aws_snapshot_path)
+
     def get_system_resources(self) -> SystemResources:
         return self.resource_monitor.collect_stats()
 

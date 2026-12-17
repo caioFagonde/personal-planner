@@ -45,6 +45,7 @@ NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("7", "FILES", "indexed storage"),
     ("8", "SYNC", "integrations + conflicts"),
     ("9", "TOOLS", "local utilities"),
+    ("0", "AWS", "cloud diagram + cost"),
 )
 NAV_SECTIONS: tuple[str, ...] = tuple(name for _, name, _ in NAV_ITEMS)
 
@@ -571,6 +572,7 @@ class AscendApp(App[None]):
         Binding("7", "nav_files", "Files", show=False),
         Binding("8", "nav_sync", "Sync", show=False),
         Binding("9", "nav_tools", "Tools", show=False),
+        Binding("0", "nav_aws", "AWS", show=False),
         Binding("n", "new_task", "New Task"),
         Binding("m", "new_note", "New Note"),
         Binding("a", "new_event", "New Event"),
@@ -821,6 +823,8 @@ class AscendApp(App[None]):
             self._render_tools(scroll)
         elif sec == "SYSTEM":
             self._render_system(scroll)
+        elif sec == "AWS":
+            self._render_aws(scroll)
 
     def _render_today(self, container: VerticalScroll) -> None:
         dashboard = self.services.get_today_dashboard()
@@ -1295,6 +1299,68 @@ class AscendApp(App[None]):
 
         container.mount(Container(*sys_widgets, classes="panel"))
 
+    def _render_aws(self, container: VerticalScroll) -> None:
+        from ascend.infrastructure.aws_inventory import render_diagram
+
+        snapshot = self.services.get_aws_snapshot()
+        if not snapshot:
+            container.mount(
+                Container(
+                    Static("AWS :: NO SNAPSHOT", classes="eyebrow"),
+                    Static("Run 'ascend aws snapshot' (the daily timer does this automatically)."),
+                    classes="panel",
+                )
+            )
+            return
+
+        taken = datetime.fromisoformat(snapshot["taken_at"]).astimezone()
+        age_h = (datetime.now(taken.tzinfo) - taken).total_seconds() / 3600
+        stale = "  [bold red]STALE[/bold red]" if age_h > 36 else ""
+        costs = snapshot.get("costs") or {}
+        cost_widgets: list[Widget] = [
+            Static(
+                f"AWS {snapshot['account']} :: snapshot {taken:%Y-%m-%d %H:%M}{stale}",
+                classes="eyebrow",
+            ),
+            Static(
+                f" • THIS MONTH : [bold green]${costs.get('mtd_gross', 0):.2f}[/bold green] used"
+                f" (projected ${costs.get('month_projection', 0):.2f})"
+            ),
+            Static(
+                f" • RUN-RATE   : [bold green]~${costs.get('run_rate', 0):.2f}/mo[/bold green]"
+                f"  (fixed resources ~${snapshot['estimated_monthly_fixed']:.2f}/mo)"
+            ),
+            Static(
+                f" • CREDITS    : [bold green]${costs.get('credits_remaining', 0):.2f}[/bold green]"
+                f" left of ${self.services.settings.aws_credit_total:.0f}"
+                f" → ~{costs.get('credit_months_left') or '?'} months at this rate"
+            ),
+        ]
+        for budget in snapshot.get("budgets", []):
+            cost_widgets.append(
+                Static(
+                    f" • BUDGET     : {budget['name']} ${budget['actual']:.2f} /"
+                    f" ${budget['limit']:.2f} (forecast ${budget['forecast']:.2f})"
+                )
+            )
+        months = (costs.get("months") or [])[-1:]
+        if months and months[0]["by_service"]:
+            cost_widgets.append(
+                Static("COST BY SERVICE (THIS MONTH, BEFORE CREDITS)", classes="eyebrow")
+            )
+            top = max(months[0]["by_service"].values())
+            for service, amount in months[0]["by_service"].items():
+                bar = "█" * max(1, round(amount / top * 24))
+                cost_widgets.append(
+                    Static(f" {service[:38]:<38} [green]{bar}[/green] ${amount:.2f}")
+                )
+        for error in snapshot.get("errors", []):
+            cost_widgets.append(Static(f"[yellow]warn[/yellow] {error}"))
+        container.mount(Container(*cost_widgets, classes="panel"))
+
+        for _title, tree in render_diagram(snapshot):
+            container.mount(Container(Static(tree), classes="panel"))
+
     def _render_tools(self, container: VerticalScroll) -> None:
         mandel = self.services.render_mandelbrot(36, 10)
         spark = self.services.generate_sparkline([10, 40, 25, 80, 50, 95, 60])
@@ -1431,6 +1497,9 @@ class AscendApp(App[None]):
 
     def action_nav_tools(self) -> None:
         self._navigate_to("TOOLS")
+
+    def action_nav_aws(self) -> None:
+        self._navigate_to("AWS")
 
     def action_nav_system(self) -> None:
         self._navigate_to("SYSTEM")

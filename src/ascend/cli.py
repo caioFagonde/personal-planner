@@ -18,6 +18,7 @@ files_app = typer.Typer(help="Manage indexed filesystem artifacts")
 ingest_app = typer.Typer(help="Manage Docling document & FFmpeg media ingestion jobs")
 sync_app = typer.Typer(help="Manage sync adapters & reconciliation")
 ai_app = typer.Typer(help="Use the configured local llama.cpp assistant")
+aws_app = typer.Typer(help="AWS inventory diagram and cost snapshot")
 
 app.add_typer(task_app, name="task")
 app.add_typer(note_app, name="note")
@@ -27,6 +28,7 @@ app.add_typer(files_app, name="files")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(sync_app, name="sync")
 app.add_typer(ai_app, name="ai")
+app.add_typer(aws_app, name="aws")
 
 console = Console()
 
@@ -1342,3 +1344,38 @@ def tui() -> None:
 
 if __name__ == "__main__":
     app()
+
+
+@aws_app.command(name="snapshot")
+def aws_snapshot(
+    no_costs: bool = typer.Option(
+        False, "--no-costs", help="Skip Cost Explorer (each snapshot with costs bills $0.01)"
+    ),
+) -> None:
+    """Scan every AWS region, link resources, fetch costs, and save the daily snapshot."""
+    services = AscendServices()
+    snapshot = services.take_aws_snapshot(with_costs=not no_costs)
+    costs = snapshot.get("costs") or {}
+    console.print(
+        f"[bold green]AWS SNAPSHOT SAVED[/bold green] :: {len(snapshot['nodes'])} resources, "
+        f"fixed ~${snapshot['estimated_monthly_fixed']:.2f}/mo, "
+        f"MTD ${costs.get('mtd_gross', 0):.2f}, "
+        f"credits left ${costs.get('credits_remaining', 0):.2f}"
+    )
+    for error in snapshot["errors"]:
+        console.print(f"[yellow]warn[/yellow] {error}")
+
+
+@aws_app.command(name="show")
+def aws_show() -> None:
+    """Print the latest AWS snapshot as a diagram."""
+    from ascend.infrastructure.aws_inventory import render_diagram
+
+    snapshot = AscendServices().get_aws_snapshot()
+    if not snapshot:
+        console.print("No AWS snapshot yet. Run 'ascend aws snapshot'.")
+        raise typer.Exit(1)
+    console.print(f"[bold]AWS {snapshot['account']}[/bold] :: taken {snapshot['taken_at']}")
+    for _title, tree in render_diagram(snapshot):
+        console.print()
+        console.print(tree)
