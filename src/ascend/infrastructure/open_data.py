@@ -89,6 +89,10 @@ class OpenDataService:
         path.write_text(json.dumps({"fetched": time.time(), "data": data}))
         return data
 
+    def cached(self, key: str, ttl: int, fetch: Any) -> dict[str, Any]:
+        """Public entry to the per-source disk cache (used by public_tools)."""
+        return self._cached(key, ttl, fetch)
+
     def _get(self, url: str, **params: Any) -> Any:
         response = self.client.get(url, params=params)
         response.raise_for_status()

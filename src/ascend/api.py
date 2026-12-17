@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ascend import __version__
@@ -13,6 +14,7 @@ from ascend.domain.models import (
     ColorAnalysis,
     FileArtifact,
     GeoTag,
+    GrpcInspection,
     GuidedSetupStatus,
     HealthReport,
     IngestionJob,
@@ -22,11 +24,10 @@ from ascend.domain.models import (
     NetworkDevice,
     Note,
     NoteLink,
-    ParallelAgent,
     ReconciliationPlan,
     RSSFeed,
     RSSItem,
-    SkyConstellation,
+    SkyView,
     Snippet,
     SpacecraftSignal,
     SpeciesIdentification,
@@ -35,6 +36,7 @@ from ascend.domain.models import (
     SystemResources,
     Task,
     TerminalSession,
+    TimerStatus,
     TLDRPage,
     TodayDashboard,
     VaultGraph,
@@ -42,6 +44,7 @@ from ascend.domain.models import (
     WatsonTimeEntry,
     WeatherReport,
 )
+from ascend.infrastructure.extended_tools import ToolStateError
 
 app = FastAPI(title="Ascend Local API", version=__version__)
 services = AscendServices()
@@ -411,26 +414,33 @@ async def list_snippets() -> list[Snippet]:
     return services.list_snippets()
 
 
-# --- Extended Tools (ls-horizons, netscanner, Raijin, amux, chiko, newsboat, dzr) ---
-class AgentSpawnRequest(BaseModel):
-    task: str
+# --- Terminal tools: real sources, or 503 with {"status", "error"} (see extended_tools) ---
+@app.exception_handler(ToolStateError)
+async def tool_state_error(_request: Request, exc: ToolStateError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"status": exc.status, "error": exc.detail})
+
+
+def _bad_input(exc: Exception) -> HTTPException:
+    code = 404 if isinstance(exc, LookupError | FileNotFoundError) else 400
+    return HTTPException(status_code=code, detail=str(exc))
 
 
 class GrpcInspectRequest(BaseModel):
     endpoint: str
+    plaintext: bool = True
 
 
 class MediaPlayRequest(BaseModel):
-    query: str
+    query: str | None = Field(default=None, description="Optional URI to open; else resume")
 
 
 @app.get("/api/v1/space/telemetry", response_model=list[SpacecraftSignal])
-async def get_space_telemetry() -> list[SpacecraftSignal]:
+def get_space_telemetry() -> list[SpacecraftSignal]:
     return services.get_deep_space_telemetry()
 
 
 @app.get("/api/v1/network/scan", response_model=list[NetworkDevice])
-async def scan_network() -> list[NetworkDevice]:
+def scan_network() -> list[NetworkDevice]:
     return services.scan_network()
 
 
@@ -439,19 +449,9 @@ async def get_weather(location: str = Query("Local")) -> WeatherReport:
     return services.get_weather(location)
 
 
-@app.get("/api/v1/amux/agents", response_model=list[ParallelAgent])
-async def list_parallel_agents() -> list[ParallelAgent]:
-    return services.list_parallel_agents()
-
-
-@app.post("/api/v1/amux/spawn", response_model=ParallelAgent)
-async def spawn_parallel_agent(req: AgentSpawnRequest) -> ParallelAgent:
-    return services.spawn_parallel_agent(req.task)
-
-
-@app.post("/api/v1/grpc/inspect")
-async def inspect_grpc_endpoint(req: GrpcInspectRequest) -> dict[str, Any]:
-    return services.inspect_grpc_endpoint(req.endpoint)
+@app.post("/api/v1/grpc/inspect", response_model=GrpcInspection)
+def inspect_grpc_endpoint(req: GrpcInspectRequest) -> GrpcInspection:
+    return services.inspect_grpc_endpoint(req.endpoint, plaintext=req.plaintext)
 
 
 @app.get("/api/v1/rss/feeds", response_model=list[RSSFeed])
@@ -465,16 +465,15 @@ async def get_rss_items(feed: str = Query("Ascend Microlith Release Notes")) -> 
 
 
 @app.get("/api/v1/media/status", response_model=MediaPlayerStatus)
-async def get_media_status() -> MediaPlayerStatus:
+def get_media_status() -> MediaPlayerStatus:
     return services.get_media_status()
 
 
 @app.post("/api/v1/media/play", response_model=MediaPlayerStatus)
-async def play_media_track(req: MediaPlayRequest) -> MediaPlayerStatus:
+def play_media_track(req: MediaPlayRequest) -> MediaPlayerStatus:
     return services.play_media_track(req.query)
 
 
-# --- 15 Tool Endpoints ---
 class WatsonLogRequest(BaseModel):
     project: str
     minutes: int
@@ -489,15 +488,28 @@ class BirdIdentifyRequest(BaseModel):
     audio_path: str
 
 
-@app.post("/api/v1/timer/start")
-async def start_art_timer(minutes: int = 25) -> dict[str, str]:
-    msg = services.start_art_timer(minutes)
-    return {"status": "active", "message": msg}
+@app.post("/api/v1/timer/start", response_model=TimerStatus)
+async def start_art_timer(minutes: int = 25, label: str = "study") -> TimerStatus:
+    try:
+        return services.start_art_timer(minutes, label)
+    except ValueError as exc:
+        raise _bad_input(exc) from exc
+
+
+@app.get("/api/v1/timer/status", response_model=TimerStatus)
+async def get_timer_status() -> TimerStatus:
+    status = services.get_timer_status()
+    if status is None:
+        raise HTTPException(status_code=404, detail="no timer started")
+    return status
 
 
 @app.post("/api/v1/watson/log", response_model=WatsonTimeEntry)
 async def log_watson_time(req: WatsonLogRequest) -> WatsonTimeEntry:
-    return services.log_watson_time(req.project, req.minutes, req.tags)
+    try:
+        return services.log_watson_time(req.project, req.minutes, req.tags)
+    except ValueError as exc:
+        raise _bad_input(exc) from exc
 
 
 @app.get("/api/v1/watson/entries", response_model=list[WatsonTimeEntry])
@@ -506,54 +518,74 @@ async def list_watson_entries() -> list[WatsonTimeEntry]:
 
 
 @app.post("/api/v1/calc", response_model=MathCalculationResult)
-async def calculate_math(req: MathCalcRequest) -> MathCalculationResult:
-    return services.calculate_math(req.expression)
+def calculate_math(req: MathCalcRequest) -> MathCalculationResult:
+    try:
+        return services.calculate_math(req.expression)
+    except ValueError as exc:
+        raise _bad_input(exc) from exc
 
 
 @app.get("/api/v1/papis/bibliography", response_model=list[BibliographyDocument])
-async def list_papis_bibliography() -> list[BibliographyDocument]:
+def list_papis_bibliography() -> list[BibliographyDocument]:
     return services.list_papis_bibliography()
 
 
 @app.get("/api/v1/nasa/apod", response_model=NasaApod)
-async def get_nasa_apod() -> NasaApod:
+def get_nasa_apod() -> NasaApod:
     return services.get_nasa_apod()
 
 
 @app.get("/api/v1/periodic/element", response_model=ChemicalElement)
-async def get_periodic_element(query: str = Query("Fe")) -> ChemicalElement:
-    return services.get_periodic_element(query)
+def get_periodic_element(query: str = Query("Fe")) -> ChemicalElement:
+    try:
+        return services.get_periodic_element(query)
+    except (LookupError, ValueError) as exc:
+        raise _bad_input(exc) from exc
 
 
-@app.get("/api/v1/astro/sky", response_model=SkyConstellation)
-async def get_astro_sky() -> SkyConstellation:
+@app.get("/api/v1/astro/sky", response_model=SkyView)
+def get_astro_sky() -> SkyView:
     return services.get_astro_sky()
 
 
 @app.post("/api/v1/bird/identify", response_model=SpeciesIdentification)
-async def identify_bird_audio(req: BirdIdentifyRequest) -> SpeciesIdentification:
-    return services.identify_bird_audio(req.audio_path)
+def identify_bird_audio(req: BirdIdentifyRequest) -> SpeciesIdentification:
+    try:
+        return services.identify_bird_audio(req.audio_path)
+    except FileNotFoundError as exc:
+        raise _bad_input(exc) from exc
 
 
 @app.get("/api/v1/visidata/inspect", response_model=VisidataSheetInfo)
-async def inspect_visidata_sheet(path: str = Query("dataset.csv")) -> VisidataSheetInfo:
-    return services.inspect_visidata_sheet(path)
+def inspect_visidata_sheet(path: str = Query(..., min_length=1)) -> VisidataSheetInfo:
+    try:
+        return services.inspect_visidata_sheet(path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise _bad_input(exc) from exc
 
 
 @app.get("/api/v1/mandelbrot")
-async def get_mandelbrot(w: int = Query(40), h: int = Query(15)) -> dict[str, str]:
+async def get_mandelbrot(
+    w: int = Query(40, ge=1, le=240), h: int = Query(15, ge=1, le=120)
+) -> dict[str, str]:
     return {"ascii_art": services.render_mandelbrot(w, h)}
 
 
 @app.get("/api/v1/sparkline")
 async def get_sparkline(values: str = Query("1,5,2,8,3,9,4")) -> dict[str, str]:
-    nums = [float(v.strip()) for v in values.split(",") if v.strip()]
+    try:
+        nums = [float(v.strip()) for v in values.split(",") if v.strip()]
+    except ValueError as exc:
+        raise _bad_input(exc) from exc
     return {"sparkline": services.generate_sparkline(nums)}
 
 
 @app.get("/api/v1/color/analyze", response_model=ColorAnalysis)
 async def analyze_color(hex_code: str = Query("#5dff86")) -> ColorAnalysis:
-    return services.analyze_color_hex(hex_code)
+    try:
+        return services.analyze_color_hex(hex_code)
+    except ValueError as exc:
+        raise _bad_input(exc) from exc
 
 
 @app.post("/api/v1/ai/chat")

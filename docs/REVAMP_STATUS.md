@@ -37,7 +37,7 @@ ruff/mypy                                                     NOT RUN
 2. Google Calendar has real authentication/health probing but bidirectional event sync/mapping is not yet implemented.
 3. Google Tasks currently synchronizes local tasks toward Google; true bidirectional mapping/deletes/tombstones still need a persisted identity mapping.
 4. Android is read-only and has no Room cache/write queue yet.
-5. The legacy `extended_tools.py` module still contains generated novelty adapters that are not part of the trusted core. The default TUI no longer presents their fabricated network data, but those legacy API/CLI surfaces should be removed or individually replaced with real executable/API adapters before being called production-ready.
+5. Terminal tools no longer fabricate data. `extended_tools.py` runs real executables (`playerctl`, `grpcurl`, `qalc`, `papis`, `birdnet-analyze`, `ip neigh`/`arp`) or local stores/files, and `public_tools.py` calls NASA DSN Now, NASA APOD, PubChem, wttr.in and skyfield. Missing executables/settings/locations surface as `unavailable`/`unconfigured`/`offline`/`error` (HTTP 503 with `{"status", "error"}`). The amux agent pool, mapscii, the gcalcli/Obsidian CLI stubs and the old weather/RSS stubs were removed. Executables are not yet listed in the health adapters.
 6. Alembic is declared but the current database boot path still relies on `create_all`; a real migration chain + backup/upgrade test is required before schema evolution.
 7. Drive sync currently targets Markdown content. General binary Drive storage synchronization needs its own content-addressed mapping and delete/tombstone policy.
 8. Android transport security/LAN discovery and authenticated remote access are not designed yet; do not bind the API broadly without adding authentication/TLS or a trusted tunnel.
@@ -47,7 +47,7 @@ ruff/mypy                                                     NOT RUN
 
 Do not add more novelty tools. Finish these in order:
 
-1. Remove/replace legacy fake tool endpoints.
+1. ~~Remove/replace legacy fake tool endpoints.~~ Done (see item 5 above).
 2. Add Alembic migration 0001 and migration backup/restore tests.
 3. Add mocked HTTP tests for OAuth refresh, Drive list/download/upload, Tasks, and Calendar.
 4. Implement persisted Google identity mappings + bidirectional Tasks/Calendar sync.

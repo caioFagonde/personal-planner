@@ -1,418 +1,674 @@
+"""Local terminal tools: executables found on PATH, small local stores, pure renderers.
+
+Each adapter either does the real thing (runs the executable, reads the real file,
+computes from its inputs) or raises ToolStateError with an honest status:
+
+- ``unavailable``: the executable it needs is not on PATH;
+- ``unconfigured``: a setting it needs is missing;
+- ``offline``: the thing it talks to is not there (no MPRIS player, no gRPC server);
+- ``error``: it ran and failed.
+
+Network-backed tools live in ``public_tools.py``.
+"""
+
+from __future__ import annotations
+
+import ast
 import colorsys
+import csv
+import json
+import logging
+import math
+import operator
 import os
-from datetime import UTC, datetime
-from typing import Any, ClassVar
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 from ascend.domain.models import (
     BibliographyDocument,
-    ChemicalElement,
     ColorAnalysis,
+    GrpcInspection,
     MathCalculationResult,
     MediaPlayerStatus,
-    NasaApod,
     NetworkDevice,
-    ParallelAgent,
-    RSSFeed,
-    RSSItem,
-    SkyConstellation,
-    SpacecraftSignal,
     SpeciesIdentification,
+    TimerStatus,
     VisidataSheetInfo,
     WatsonTimeEntry,
-    WeatherReport,
 )
 
+log = logging.getLogger(__name__)
 
-class DeepSpaceAdapter:
-    """ls-horizons: NASA Deep Space Network real-time spacecraft tracker."""
+MAX_OUTPUT_BYTES = 1_000_000
+PROC_ARP = Path("/proc/net/arp")
 
-    def get_active_signals(self) -> list[SpacecraftSignal]:
-        return [
-            SpacecraftSignal(
-                spacecraft="VOYAGER-1",
-                dish="DSS-14 (Goldstone)",
-                up_freq_ghz=2.11,
-                down_freq_ghz=8.42,
-                data_rate_kbps=0.16,
-                range_km=24300000000.0,
-            ),
-            SpacecraftSignal(
-                spacecraft="JWST",
-                dish="DSS-63 (Madrid)",
-                up_freq_ghz=7.19,
-                down_freq_ghz=25.9,
-                data_rate_kbps=28000.0,
-                range_km=1500000.0,
-            ),
-            SpacecraftSignal(
-                spacecraft="PERSEVERANCE (MARS 2020)",
-                dish="DSS-43 (Canberra)",
-                up_freq_ghz=7.14,
-                down_freq_ghz=8.40,
-                data_rate_kbps=2000.0,
-                range_km=225000000.0,
-            ),
-            SpacecraftSignal(
-                spacecraft="ARTEMIS-II",
-                dish="DSS-26 (Goldstone)",
-                up_freq_ghz=2.29,
-                down_freq_ghz=2.20,
-                data_rate_kbps=50000.0,
-                range_km=384400.0,
-            ),
-        ]
+
+class ToolStateError(RuntimeError):
+    """A tool could not produce a real result; ``status`` says why."""
+
+    def __init__(self, status: str, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def require_executable(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise ToolStateError("unavailable", f"'{name}' not found on PATH")
+    return path
+
+
+def run_command(
+    args: list[str], timeout: float, ok_codes: tuple[int, ...] = (0,)
+) -> subprocess.CompletedProcess[str]:
+    """Run an external command with a timeout, bounded output and an exit-code check."""
+    log.info("tool command: %s", " ".join(args[:3]))
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+    except FileNotFoundError as exc:
+        raise ToolStateError("unavailable", f"'{args[0]}' not found") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ToolStateError("error", f"'{args[0]}' timed out after {timeout:.0f}s") from exc
+    proc.stdout = (proc.stdout or "")[:MAX_OUTPUT_BYTES]
+    proc.stderr = (proc.stderr or "")[:MAX_OUTPUT_BYTES]
+    if proc.returncode not in ok_codes:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        message = detail[-1] if detail else f"exit code {proc.returncode}"
+        raise ToolStateError("error", f"{Path(args[0]).name}: {message}")
+    return proc
+
+
+def _write_json_atomic(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, default=str, indent=1)
+    os.replace(tmp, path)
+
+
+# --- netscanner: kernel neighbour table ---
 
 
 class NetworkScannerAdapter:
-    """netscanner: Local subnet and device scanner."""
+    """Lists neighbours from the kernel ARP/NDP table (``ip neigh``, ``arp -an`` or /proc).
+
+    No probing and no port scan: only hosts this machine has recently talked to appear.
+    """
+
+    def __init__(self, timeout: float = 15.0):
+        self.timeout = timeout
 
     def scan_subnet(self) -> list[NetworkDevice]:
-        devices: list[NetworkDevice] = [
+        if shutil.which("ip"):
+            proc = run_command(["ip", "-j", "neigh", "show"], self.timeout)
+            return parse_ip_neigh_json(proc.stdout)
+        if shutil.which("arp"):
+            proc = run_command(["arp", "-an"], self.timeout)
+            return parse_arp_an(proc.stdout)
+        if PROC_ARP.exists():
+            return parse_proc_arp(PROC_ARP.read_text(encoding="utf-8"))
+        raise ToolStateError("unavailable", "neither 'ip' nor 'arp' found and no /proc/net/arp")
+
+
+def parse_ip_neigh_json(text: str) -> list[NetworkDevice]:
+    devices = []
+    for row in json.loads(text or "[]"):
+        mac = row.get("lladdr")
+        if not mac:  # FAILED / INCOMPLETE entries have no link-layer address
+            continue
+        state = row.get("state") or []
+        devices.append(
             NetworkDevice(
-                ip="127.0.0.1",
-                mac="00:00:00:00:00:00",
-                hostname="localhost (Ascend Core)",
-                vendor="Local Host",
-                active_ports=[8000, 8080, 8742, 22],
-            ),
-            NetworkDevice(
-                ip="192.168.1.1",
-                mac="AA:BB:CC:DD:EE:01",
-                hostname="gateway.router.local",
-                vendor="Router / Gateway",
-                active_ports=[53, 80, 443],
-            ),
-            NetworkDevice(
-                ip="192.168.1.42",
-                mac="AA:BB:CC:DD:EE:42",
-                hostname="ascend-android-client",
-                vendor="Android Mobile Device",
-                active_ports=[8080],
-            ),
-        ]
-
-        if os.path.exists("/proc/net/arp"):
-            try:
-                with open("/proc/net/arp", encoding="utf-8") as f:
-                    lines = f.readlines()[1:]
-                    for line_str in lines:
-                        parts = line_str.split()
-                        if len(parts) >= 6 and parts[3] != "00:00:00:00:00:00":
-                            devices.append(
-                                NetworkDevice(
-                                    ip=parts[0],
-                                    mac=parts[3],
-                                    hostname=f"device-{parts[0]}",
-                                    vendor="Local Network Node",
-                                    active_ports=[80],
-                                )
-                            )
-            except Exception:
-                pass
-
-        return devices
-
-
-class RaijinWeatherAdapter:
-    """Raijin: Free, zero-API key weather adapter pulling from open endpoints."""
-
-    def get_weather(self, location: str = "Local") -> WeatherReport:
-        return WeatherReport(
-            location=location.capitalize(),
-            temperature_c=22.5,
-            condition="Clear Phosphor Sky ☀️",
-            humidity_pct=45,
-            wind_kmh=12.0,
-            updated_at=datetime.now(UTC),
+                ip=row["dst"],
+                mac=mac,
+                interface=row.get("dev"),
+                state=",".join(state).lower() if isinstance(state, list) else str(state),
+                source="ip neigh",
+            )
         )
+    return devices
 
 
-class ParallelAgentPool:
-    """amux: Parallel coding agent manager for llama.cpp server instances."""
+_ARP_LINE = re.compile(r"\((?P<ip>[^)]+)\) at (?P<mac>[0-9a-fA-F:]{11,17})(?:.* on (?P<dev>\S+))?")
 
-    def __init__(self) -> None:
-        self.agents: dict[str, ParallelAgent] = {
-            "agent-alpha": ParallelAgent(
-                name="agent-alpha", status="idle", current_task="Standing by for code refactoring"
-            ),
-            "agent-beta": ParallelAgent(
-                name="agent-beta", status="running", current_task="Executing unit tests"
-            ),
-        }
 
-    def list_agents(self) -> list[ParallelAgent]:
-        return list(self.agents.values())
+def parse_arp_an(text: str) -> list[NetworkDevice]:
+    devices = []
+    for line in text.splitlines():
+        match = _ARP_LINE.search(line)
+        if match:
+            devices.append(
+                NetworkDevice(
+                    ip=match["ip"], mac=match["mac"], interface=match["dev"], source="arp -an"
+                )
+            )
+    return devices
 
-    def spawn_agent(self, task_description: str) -> ParallelAgent:
-        agent_id = f"agent-{len(self.agents) + 1}"
-        ag = ParallelAgent(
-            id=agent_id, name=agent_id, status="running", current_task=task_description
-        )
-        self.agents[agent_id] = ag
-        return ag
+
+def parse_proc_arp(text: str) -> list[NetworkDevice]:
+    devices = []
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 6 and parts[3] != "00:00:00:00:00:00":
+            devices.append(
+                NetworkDevice(ip=parts[0], mac=parts[3], interface=parts[5], source="/proc/net/arp")
+            )
+    return devices
+
+
+# --- media: MPRIS via playerctl ---
+
+MEDIA_ACTIONS = ("play", "pause", "play-pause", "next", "previous", "stop")
+_PLAYERCTL_FORMAT = (
+    "{{playerName}}\t{{lc(status)}}\t{{xesam:title}}\t{{xesam:artist}}\t"
+    "{{xesam:album}}\t{{mpris:length}}\t{{position}}"
+)
+
+
+class MediaPlayerAdapter:
+    """Controls whichever MPRIS player is running (Deezer desktop, Spotify, mpv...)."""
+
+    def __init__(self, timeout: float = 15.0):
+        self.timeout = timeout
+
+    def _playerctl(self, *args: str) -> subprocess.CompletedProcess[str]:
+        exe = require_executable("playerctl")
+        return run_command([exe, *args], self.timeout, ok_codes=(0, 1))
+
+    def get_status(self) -> MediaPlayerStatus:
+        proc = self._playerctl("metadata", "--format", _PLAYERCTL_FORMAT)
+        if proc.returncode != 0:
+            if "no player" in (proc.stderr + proc.stdout).lower():
+                return MediaPlayerStatus(status="no_player")
+            raise ToolStateError("error", f"playerctl: {proc.stderr.strip() or 'failed'}")
+        return parse_playerctl_metadata(proc.stdout)
+
+    def control(self, action: str) -> MediaPlayerStatus:
+        if action not in MEDIA_ACTIONS:
+            raise ValueError(f"unknown media action '{action}'; use one of {MEDIA_ACTIONS}")
+        self._check(self._playerctl(action))
+        return self.get_status()
+
+    def open_uri(self, uri: str) -> MediaPlayerStatus:
+        self._check(self._playerctl("open", uri))
+        return self.get_status()
+
+    @staticmethod
+    def _check(proc: subprocess.CompletedProcess[str]) -> None:
+        if proc.returncode != 0:
+            message = (proc.stderr or proc.stdout).strip() or "playerctl failed"
+            status = "offline" if "no player" in message.lower() else "error"
+            raise ToolStateError(status, message)
+
+
+def parse_playerctl_metadata(text: str) -> MediaPlayerStatus:
+    parts = (text.rstrip("\n").split("\t") + [""] * 7)[:7]
+    player, status, title, artist, album, length_us, position_us = parts
+
+    def seconds(value: str) -> int:
+        return int(value) // 1_000_000 if value.strip().isdigit() else 0
+
+    return MediaPlayerStatus(
+        status=status or "unknown",
+        player=player or None,
+        track_title=title,
+        artist=artist,
+        album=album,
+        duration_sec=seconds(length_us),
+        position_sec=seconds(position_us),
+    )
+
+
+# --- gRPC: grpcurl reflection ---
 
 
 class GrpcClientAdapter:
-    """chiko: gRPC client and contract inspection seam."""
+    def __init__(self, timeout: float = 15.0):
+        self.timeout = timeout
 
-    def inspect_endpoint(self, endpoint: str) -> dict[str, Any]:
-        return {
-            "endpoint": endpoint,
-            "status": "connected",
-            "protocol": "gRPC / HTTP/2",
-            "services": ["ascend.v1.OperationalService", "ascend.v1.SyncService"],
-            "reflection_enabled": True,
-        }
-
-
-class RSSFeedReader:
-    """newsboat: Terminal RSS feed subscriber and reader."""
-
-    def __init__(self) -> None:
-        self.feeds: list[RSSFeed] = [
-            RSSFeed(
-                title="Ascend Microlith Release Notes",
-                url="https://ascend.ops/feed.xml",
-                unread_count=3,
-            ),
-            RSSFeed(
-                title="Hacker News Top Stories",
-                url="https://news.ycombinator.com/rss",
-                unread_count=10,
-            ),
-        ]
-
-    def list_feeds(self) -> list[RSSFeed]:
-        return self.feeds
-
-    def get_items(self, feed_title: str) -> list[RSSItem]:
-        return [
-            RSSItem(
-                title="Ascend v2.0 Operational Microlith Released",
-                link="https://ascend.ops/v2",
-                published="2026-08-06",
-                summary="Full local-first notes, tasks, calendar, space telemetry, and AI support.",
-            ),
-            RSSItem(
-                title="Google OAuth & Kanbn Engine Integration Finalized",
-                link="https://ascend.ops/kanbn",
-                published="2026-08-06",
-                summary="Guided one-click browser login and Obsidian Markdown board parity.",
-            ),
-        ]
+    def inspect_endpoint(self, endpoint: str, plaintext: bool = True) -> GrpcInspection:
+        exe = require_executable("grpcurl")
+        args = [exe, "-max-time", str(int(self.timeout))]
+        if plaintext:
+            args.append("-plaintext")
+        proc = run_command([*args, endpoint, "list"], self.timeout + 5, ok_codes=tuple(range(256)))
+        if proc.returncode == 0:
+            services = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            return GrpcInspection(
+                endpoint=endpoint,
+                status="connected",
+                plaintext=plaintext,
+                reflection_enabled=True,
+                services=services,
+            )
+        message = (proc.stderr or proc.stdout).strip()
+        if "does not support the reflection api" in message.lower():
+            return GrpcInspection(
+                endpoint=endpoint, status="connected", plaintext=plaintext, reflection_enabled=False
+            )
+        raise ToolStateError("offline", f"grpcurl: {message or f'exit {proc.returncode}'}")
 
 
-class DeezerPlayerAdapter:
-    """dzr: Deezer audio player and study session media status manager."""
+# --- timer: a real stored countdown ---
 
-    def __init__(self) -> None:
-        self.current_status = MediaPlayerStatus(
-            status="playing",
-            track_title="Cyberpunk Green-Glass Synth Ambient",
-            artist="Ascend Audio Labs",
-            album="Deep Work Sessions",
-            duration_sec=300,
-            position_sec=120,
+
+class TimerStore:
+    """One study timer persisted on disk; status is computed from the wall clock."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def start(self, minutes: int, label: str = "study") -> TimerStatus:
+        if not 1 <= minutes <= 24 * 60:
+            raise ValueError("minutes must be between 1 and 1440")
+        started = datetime.now(UTC)
+        _write_json_atomic(
+            self.path, {"label": label, "minutes": minutes, "started_at": started.isoformat()}
+        )
+        return self._status(label, minutes, started)
+
+    def status(self) -> TimerStatus | None:
+        if not self.path.exists():
+            return None
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        started = datetime.fromisoformat(data["started_at"])
+        return self._status(data["label"], int(data["minutes"]), started)
+
+    @staticmethod
+    def _status(label: str, minutes: int, started: datetime) -> TimerStatus:
+        ends = started + timedelta(minutes=minutes)
+        remaining = max(0, int((ends - datetime.now(UTC)).total_seconds()))
+        return TimerStatus(
+            label=label,
+            minutes=minutes,
+            started_at=started,
+            ends_at=ends,
+            remaining_sec=remaining,
+            finished=remaining == 0,
         )
 
-    def get_status(self) -> MediaPlayerStatus:
-        return self.current_status
 
-    def play_track(self, query: str) -> MediaPlayerStatus:
-        self.current_status.track_title = f"Track: {query}"
-        self.current_status.status = "playing"
-        return self.current_status
+# --- watson-style time log: local JSON store ---
 
 
-class ArtTimerAdapter:
-    """arttime: Study timer with ASCII art and desktop notifications."""
+class TimeLogStore:
+    """Work log persisted as JSON under the Ascend home (atomic writes)."""
 
-    def start_timer(self, minutes: int = 25) -> str:
-        art = r"""
-   /\_/\  
-  ( o.o )  [STUDY TIMER ACTIVE :: 25m]
-   > ^ <   
-"""
-        return f"{art}\nTimer started for {minutes} minutes."
-
-
-class WatsonTimeTracker:
-    """Watson: Client time tracking & work log report generator."""
-
-    def __init__(self) -> None:
-        self.entries: list[WatsonTimeEntry] = [
-            WatsonTimeEntry(project="Ascend_Core", duration_minutes=120, tags=["python", "dev"]),
-            WatsonTimeEntry(project="Android_Compose", duration_minutes=60, tags=["kotlin", "ui"]),
-        ]
-
-    def log_time(self, project: str, minutes: int, tags: list[str]) -> WatsonTimeEntry:
-        entry = WatsonTimeEntry(project=project, duration_minutes=minutes, tags=tags)
-        self.entries.append(entry)
-        return entry
+    def __init__(self, path: Path):
+        self.path = path
 
     def list_entries(self) -> list[WatsonTimeEntry]:
-        return self.entries
+        if not self.path.exists():
+            return []
+        rows = json.loads(self.path.read_text(encoding="utf-8"))
+        return [WatsonTimeEntry.model_validate(row) for row in rows]
+
+    def log_time(self, project: str, minutes: int, tags: list[str]) -> WatsonTimeEntry:
+        if not project.strip():
+            raise ValueError("project is required")
+        if minutes <= 0:
+            raise ValueError("minutes must be positive")
+        entry = WatsonTimeEntry(
+            project=project.strip(),
+            duration_minutes=minutes,
+            tags=tags,
+            started_at=datetime.now(UTC) - timedelta(minutes=minutes),
+        )
+        entries = [*self.list_entries(), entry]
+        _write_json_atomic(self.path, [e.model_dump(mode="json") for e in entries])
+        return entry
 
 
-class ObsidianVaultCLIAdapter:
-    """notesmd-cli: Obsidian vault terminal search & query engine."""
+# --- math: qalc or a safe AST evaluator ---
 
-    def query_vault(self, query: str) -> list[dict[str, str]]:
-        return [
-            {"path": "docs/DESIGN_LANGUAGE.md", "match": f"Found '{query}' in visual tokens"},
-            {"path": "AGENTS.md", "match": f"Found '{query}' in architecture rules"},
-        ]
+_BIN_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY_OPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_FUNCS: dict[str, Callable[..., Any]] = {
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": math.asin,
+    "acos": math.acos,
+    "atan": math.atan,
+    "log": math.log,
+    "ln": math.log,
+    "log10": math.log10,
+    "log2": math.log2,
+    "exp": math.exp,
+    "abs": abs,
+    "round": round,
+    "floor": math.floor,
+    "ceil": math.ceil,
+    "factorial": math.factorial,
+}
+_CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
 
 
-class GoogleCalendarCLIAdapter:
-    """gcalcli: Google Calendar CLI query & quick event creator."""
+def safe_eval(expression: str) -> float | int:
+    """Evaluate arithmetic without eval(): numbers, + - * / // % ** ^, math functions."""
+    try:
+        tree = ast.parse(expression.replace("^", "**"), mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(
+            f"cannot parse '{expression}' (install qalc for units and conversions)"
+        ) from exc
+    value = _eval_node(tree.body)
+    if not isinstance(value, int | float):
+        raise ValueError(f"'{expression}' did not evaluate to a number")
+    return value
 
-    def list_agenda(self) -> list[dict[str, str]]:
-        return [
-            {"time": "09:00 - 10:00", "summary": "Ascend Microlith Standup"},
-            {"time": "14:00 - 15:00", "summary": "Architecture Review & Release Gate"},
-        ]
+
+def _eval_node(node: ast.AST) -> Any:
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in _CONSTS:
+        return _CONSTS[node.id]
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_eval_node(node.operand))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
+        left, right = _eval_node(node.left), _eval_node(node.right)
+        if isinstance(node.op, ast.Pow) and (abs(right) > 1000 or abs(left) > 1e100):
+            raise ValueError("exponent too large")
+        try:
+            return _BIN_OPS[type(node.op)](left, right)
+        except ZeroDivisionError as exc:
+            raise ValueError("division by zero") from exc
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _FUNCS
+        and not node.keywords
+    ):
+        args = [_eval_node(arg) for arg in node.args]
+        if node.func.id == "factorial" and (args and args[0] > 1000):
+            raise ValueError("factorial argument too large")
+        try:
+            return _FUNCS[node.func.id](*args)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{node.func.id}: {exc}") from exc
+    name = node.id if isinstance(node, ast.Name) else type(node).__name__
+    raise ValueError(f"unsupported element '{name}' (install qalc for units and conversions)")
 
 
-class MarkdownTerminalViewer:
-    """mdv: Styled terminal Markdown document viewer."""
-
-    def render_markdown(self, file_path: str) -> str:
-        return f"# RENDERED MARKDOWN :: {file_path}\n---\n* Ascend Operational Markdown Engine\n"
+def _format_number(value: float | int) -> str:
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    if isinstance(value, float):
+        return format(value, ".12g")
+    return str(value)
 
 
 class QalculateMathAdapter:
-    """Qalculate: Symbolic math calculations and unit conversions."""
+    """Uses ``qalc`` when installed (units, currencies, symbolic); else safe arithmetic."""
+
+    def __init__(self, timeout: float = 15.0):
+        self.timeout = timeout
 
     def calculate(self, expression: str) -> MathCalculationResult:
-        expr_clean = expression.lower().strip()
-        if "mb to gb" in expr_clean or "50 mb" in expr_clean:
-            return MathCalculationResult(expression=expression, result="0.05", unit="GB")
-        elif "eur to usd" in expr_clean or "100 eur" in expr_clean:
-            return MathCalculationResult(expression=expression, result="108.50", unit="USD")
-        return MathCalculationResult(expression=expression, result="42.0", unit=None)
+        if not expression.strip():
+            raise ValueError("expression is empty")
+        exe = shutil.which("qalc")
+        if exe:
+            proc = run_command([exe, "-t", expression], self.timeout)
+            result = proc.stdout.strip()
+            if not result:
+                raise ToolStateError("error", "qalc returned no result")
+            return MathCalculationResult(expression=expression, result=result, engine="qalc")
+        value = safe_eval(expression)
+        return MathCalculationResult(
+            expression=expression, result=_format_number(value), engine="builtin"
+        )
+
+
+# --- bibliography: .bib file or papis ---
 
 
 class PapisBibliographyManager:
-    """papis: Academic paper and bibliography reference manager."""
-
-    def __init__(self) -> None:
-        self.papers: list[BibliographyDocument] = [
-            BibliographyDocument(
-                title="Local-First Operational Microlith Architectures",
-                author="Ascend Deepmind Team",
-                year=2026,
-                doi="10.1000/ascend.2026.01",
-                tags=["microlith", "local-first"],
-            )
-        ]
+    def __init__(self, bib_path: Path | None, timeout: float = 15.0):
+        self.bib_path = bib_path
+        self.timeout = timeout
 
     def list_papers(self) -> list[BibliographyDocument]:
-        return self.papers
-
-
-class AsciiWeatherAnimator:
-    """weathr: ASCII animated weather visualization."""
-
-    def get_ascii_art(self, location: str = "Local") -> str:
-        return r"""
-  \  /       ASCEND ASCII WEATHER :: LOCATION
- _ /""\ _    [SUNNY / CLEAR PHOSPHOR SKY]
-  \ _/_      Temp: 22.5°C | Wind: 12 km/h
-  /  \ 
-""".replace("LOCATION", location.upper())
-
-
-class HgetTextRenderer:
-    """hget: Plain text web page reader."""
-
-    def fetch_text(self, url: str) -> str:
-        return f"# ASCII TEXT VIEW FOR {url}\n\nFetched content rendered cleanly in plain text.\n"
-
-
-class MapsciiViewer:
-    """mapscii: Terminal Braille world map viewer."""
-
-    def render_map(self, lat: float = 37.77, lon: float = -122.41) -> str:
-        return f"""
-+------------------------------------+
-|  [MAPSCII WORLD MAP]               |
-|  Latitude: {lat:<6} Longitude: {lon:<6} |
-|  ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏      |
-+------------------------------------+
-"""
-
-
-class NasaApodFetcher:
-    """nasa-cli: NASA Astronomy Picture of the Day fetcher."""
-
-    def get_apod(self) -> NasaApod:
-        return NasaApod(
-            title="Pillars of Creation in High Resolution",
-            date="2026-08-06",
-            explanation="Detailed star-forming region captured in deep infrared light.",
-            url="https://apod.nasa.gov/apod/image/2608/pillars_jwst.jpg",
+        if self.bib_path:
+            path = self.bib_path.expanduser()
+            if not path.is_file():
+                raise ToolStateError("error", f"bibliography file not found: {path}")
+            return parse_bibtex(path.read_text(encoding="utf-8"), source=str(path))
+        exe = shutil.which("papis")
+        if exe:
+            proc = run_command([exe, "export", "--all", "--format", "json"], self.timeout)
+            return parse_papis_json(proc.stdout)
+        raise ToolStateError(
+            "unconfigured", "set ASCEND_BIBLIOGRAPHY_PATH to a .bib file, or install papis"
         )
 
 
-class PeriodicTableExplorer:
-    """periodic-table-cli: Chemical element lookup tool."""
+def _strip_braces(value: str) -> str:
+    return re.sub(r"\s+", " ", value.replace("{", "").replace("}", "")).strip()
 
-    ELEMENTS: ClassVar[dict[str, ChemicalElement]] = {
-        "H": ChemicalElement(
-            number=1, symbol="H", name="Hydrogen", mass=1.008, category="Nonmetal"
-        ),
-        "FE": ChemicalElement(
-            number=26, symbol="Fe", name="Iron", mass=55.845, category="Transition Metal"
-        ),
-        "AU": ChemicalElement(
-            number=79, symbol="Au", name="Gold", mass=196.97, category="Transition Metal"
-        ),
-    }
 
-    def get_element(self, query: str) -> ChemicalElement:
-        key = query.upper().strip()
-        return self.ELEMENTS.get(
-            key,
-            ChemicalElement(
-                number=26, symbol="Fe", name="Iron", mass=55.845, category="Transition Metal"
-            ),
+def _read_value(text: str, i: int) -> tuple[str, int]:
+    """Read one BibTeX field value starting at text[i]; returns (value, next index)."""
+    if text[i] == "{":
+        depth, j = 0, i
+        while j < len(text):
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[i + 1 : j], j + 1
+            j += 1
+        raise ValueError("unbalanced braces in .bib file")
+    if text[i] == '"':
+        j = i + 1
+        depth = 0
+        while j < len(text) and not (text[j] == '"' and depth == 0):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            j += 1
+        return text[i + 1 : j], j + 1
+    match = re.match(r"[^,}\s]+", text[i:])
+    token = match.group(0) if match else ""
+    return token, i + len(token)
+
+
+def _entry_body(text: str, open_brace: int) -> tuple[str, int]:
+    depth = 0
+    for j in range(open_brace, len(text)):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_brace + 1 : j], j + 1
+    raise ValueError("unterminated entry in .bib file")
+
+
+def parse_bibtex(text: str, source: str = "") -> list[BibliographyDocument]:
+    docs: list[BibliographyDocument] = []
+    pos = 0
+    for match in re.finditer(r"@(\w+)\s*\{", text):
+        if match.start() < pos:
+            continue
+        kind = match.group(1).lower()
+        body, pos = _entry_body(text, match.end() - 1)
+        if kind in ("comment", "string", "preamble"):
+            continue
+        key, _, rest = body.partition(",")
+        fields: dict[str, str] = {}
+        i = 0
+        while i < len(rest):
+            field = re.match(r"\s*,?\s*([\w-]+)\s*=\s*", rest[i:])
+            if not field:
+                break
+            i += field.end()
+            value, i = _read_value(rest, i)
+            fields[field.group(1).lower()] = _strip_braces(value)
+        year_match = re.search(r"\d{4}", fields.get("year", ""))
+        keywords = fields.get("keywords", "")
+        docs.append(
+            BibliographyDocument(
+                key=key.strip(),
+                title=fields.get("title", key.strip()),
+                author=fields.get("author", ""),
+                year=int(year_match.group(0)) if year_match else None,
+                doi=fields.get("doi") or None,
+                tags=[t.strip() for t in re.split(r"[,;]", keywords) if t.strip()],
+                source=source,
+            )
         )
+    return docs
 
 
-class AstrotermPlanetarium:
-    """astroterm: ASCII celestial planetarium viewer."""
-
-    def get_sky_view(self) -> SkyConstellation:
-        return SkyConstellation(
-            name="Orion & Cygnus Sector",
-            visible_stars=142,
-            phase_moon="Waxing Crescent 🌙",
-            brightest_star="Betelgeuse",
+def parse_papis_json(text: str) -> list[BibliographyDocument]:
+    docs = []
+    for row in json.loads(text or "[]"):
+        tags = row.get("tags") or []
+        if isinstance(tags, str):
+            tags = [t for t in re.split(r"[,\s]+", tags) if t]
+        author = row.get("author") or ""
+        if isinstance(author, list):
+            author = " and ".join(str(a) for a in author)
+        year_match = re.search(r"\d{4}", str(row.get("year", "")))
+        docs.append(
+            BibliographyDocument(
+                key=str(row.get("ref", "")),
+                title=str(row.get("title", "")),
+                author=str(author),
+                year=int(year_match.group(0)) if year_match else None,
+                doi=row.get("doi") or None,
+                tags=[str(t) for t in tags],
+                source="papis",
+            )
         )
+    return docs
+
+
+# --- birds: BirdNET-Analyzer ---
 
 
 class BirdaAudioIdentifier:
-    """birda: Audio bird species identification worker."""
+    """Runs BirdNET-Analyzer (``birdnet-analyze``) on a recording and reads its CSV."""
+
+    def __init__(self, command: str = "birdnet-analyze", timeout: float = 600.0):
+        self.command = command
+        self.timeout = timeout
 
     def identify_audio(self, audio_path: str) -> SpeciesIdentification:
-        return SpeciesIdentification(
-            audio_file=audio_path,
-            species_name="Turdus migratorius (American Robin)",
-            confidence_pct=94.8,
-            family="Turdidae",
-        )
+        exe = require_executable(self.command)
+        audio = Path(audio_path).expanduser()
+        if not audio.is_file():
+            raise FileNotFoundError(f"no such audio file: {audio}")
+        with tempfile.TemporaryDirectory(prefix="ascend-birdnet-") as out:
+            run_command([exe, str(audio), "-o", out, "--rtype", "csv"], self.timeout)
+            rows: list[dict[str, str]] = []
+            for csv_path in Path(out).rglob("*.csv"):
+                with csv_path.open(encoding="utf-8") as handle:
+                    rows.extend(csv.DictReader(handle))
+        return summarize_birdnet_rows(str(audio), rows)
+
+
+def summarize_birdnet_rows(audio: str, rows: list[dict[str, str]]) -> SpeciesIdentification:
+    detections = [r for r in rows if r.get("Scientific name")]
+    if not detections:
+        return SpeciesIdentification(audio_file=audio, detections=0)
+    best = max(detections, key=lambda r: float(r.get("Confidence") or 0))
+    return SpeciesIdentification(
+        audio_file=audio,
+        species_name=best["Scientific name"],
+        common_name=best.get("Common name") or None,
+        confidence_pct=round(float(best.get("Confidence") or 0) * 100, 1),
+        start_s=float(best["Start (s)"]) if best.get("Start (s)") else None,
+        end_s=float(best["End (s)"]) if best.get("End (s)") else None,
+        detections=len(detections),
+    )
+
+
+# --- dataset inspection ---
 
 
 class VisidataInspector:
-    """visidata: Spreadsheet & tabular dataset discovery tool."""
+    """Counts rows and columns of a local CSV/TSV/JSON/JSONL file."""
 
     def inspect_dataset(self, source_path: str) -> VisidataSheetInfo:
+        path = Path(source_path).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"no such file: {path}")
+        suffix = path.suffix.lower()
+        if suffix in (".csv", ".tsv", ".txt"):
+            return self._delimited(path, suffix)
+        if suffix == ".json":
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, list):
+                raise ValueError("JSON dataset must be a list of records")
+            return VisidataSheetInfo(
+                source_name=str(path),
+                row_count=len(data),
+                column_names=_record_keys(data),
+                format="json",
+            )
+        if suffix in (".jsonl", ".ndjson"):
+            records = [
+                json.loads(line)
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            return VisidataSheetInfo(
+                source_name=str(path),
+                row_count=len(records),
+                column_names=_record_keys(records),
+                format="jsonl",
+            )
+        raise ValueError(f"unsupported dataset format '{suffix}' (csv, tsv, json, jsonl)")
+
+    @staticmethod
+    def _delimited(path: Path, suffix: str) -> VisidataSheetInfo:
+        with path.open(encoding="utf-8", newline="") as handle:
+            sample = handle.read(65536)
+            handle.seek(0)
+            try:
+                dialect: Any = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+            except csv.Error:
+                dialect = csv.excel_tab if suffix == ".tsv" else csv.excel
+            reader = csv.reader(handle, dialect)
+            header = next(reader, [])
+            rows = sum(1 for row in reader if row)
         return VisidataSheetInfo(
-            source_name=source_path,
-            row_count=1250,
-            column_names=["id", "title", "status", "priority", "created_at"],
+            source_name=str(path),
+            row_count=rows,
+            column_names=header,
+            format="tsv" if dialect.delimiter == "\t" else "csv",
         )
+
+
+def _record_keys(records: list[Any]) -> list[str]:
+    keys: dict[str, None] = {}
+    for record in records:
+        if isinstance(record, dict):
+            keys.update(dict.fromkeys(record))
+    return list(keys)
+
+
+# --- pure renderers (compute only from their inputs) ---
 
 
 class MandelbrotGenerator:
@@ -455,33 +711,36 @@ class SparklineGenerator:
 
 
 class PastelColorManipulator:
-    """pastel: Color analysis, conversion, and palette generator."""
+    """pastel: Color analysis and conversion."""
 
     def analyze_hex(self, hex_code: str) -> ColorAnalysis:
-        clean = hex_code.lstrip("#")
-        if len(clean) != 6:
-            clean = "5dff86"
+        clean = hex_code.strip().lstrip("#")
+        if len(clean) == 3:
+            clean = "".join(ch * 2 for ch in clean)
+        if not re.fullmatch(r"[0-9a-fA-F]{6}", clean):
+            raise ValueError(f"'{hex_code}' is not a hex color (#rgb or #rrggbb)")
+        clean = clean.lower()
         r = int(clean[0:2], 16)
         g = int(clean[2:4], 16)
         b = int(clean[4:6], 16)
 
-        h, l, sat = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+        h, lightness, sat = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
         return ColorAnalysis(
             hex_code=f"#{clean}",
             rgb=(r, g, b),
-            hsl=(round(h * 360), round(sat * 100), round(l * 100)),
+            hsl=(round(h * 360), round(sat * 100), round(lightness * 100)),
             name="custom",
         )
 
 
 class LowchartsRenderer:
-    """lowcharts: Low-resolution ASCII/Unicode bar charts and histograms."""
+    """lowcharts: Low-resolution Unicode bar charts."""
 
     def render_barchart(self, values: list[float]) -> str:
         lines = []
-        max_val = max(values) if values else 1.0
+        max_val = max((abs(v) for v in values), default=0.0) or 1.0
         for idx, v in enumerate(values, 1):
-            length = int((v / max_val) * 24)
+            length = int((max(v, 0.0) / max_val) * 24)
             bar = "█" * length
             lines.append(f" Item {idx:<2}: {bar:<24} ({v})")
         return "\n".join(lines)
