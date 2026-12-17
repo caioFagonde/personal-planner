@@ -668,6 +668,13 @@ class AscendServices:
         return plan
 
     # --- System Tools (bpytop, tmux, tldr, pet, taskwarrior) ---
+    # --- Calendar steward ---
+    def run_calendar_steward(self, apply: bool = False, now: datetime | None = None) -> Any:
+        from ascend.infrastructure.calendar_steward import CalendarSteward
+
+        steward = CalendarSteward(self.google_calendar_adapter, self.gmail_adapter)
+        return steward.run(apply=apply, now=now)
+
     # --- AWS inventory ---
     def take_aws_snapshot(self, with_costs: bool = True) -> dict[str, Any]:
         from ascend.infrastructure.aws_inventory import AwsInventoryCollector

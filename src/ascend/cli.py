@@ -1379,3 +1379,20 @@ def aws_show() -> None:
     for _title, tree in render_diagram(snapshot):
         console.print()
         console.print(tree)
+
+
+@calendar_app.command(name="steward")
+def calendar_steward(
+    apply: bool = typer.Option(
+        False, "--apply", help="Move the sessions and send the summary email (default: dry run)"
+    ),
+) -> None:
+    """Reschedule red (skipped) Ascend sessions into free slots and email today's agenda."""
+    report = AscendServices().run_calendar_steward(apply=apply)
+    mode = "APPLIED" if apply else "DRY RUN"
+    console.print(f"[bold green]CALENDAR STEWARD :: {mode}[/bold green]")
+    for title, old, new in report.moved:
+        console.print(f" • {title}: {old:%a %d %H:%M} → {new:%a %d %H:%M}")
+    for title, old in report.unplaced:
+        console.print(f" • [yellow]no slot[/yellow] {title} (was {old:%a %d %H:%M})")
+    console.print(f"Today: {len(report.agenda)} events")
