@@ -21,6 +21,9 @@ class LocationTracker(context: Context) : LocationListener {
     private val filter = PositionKalmanFilter()
     private val _estimate = MutableStateFlow<PositionKalmanFilter.Estimate?>(null)
     val estimate: StateFlow<PositionKalmanFilter.Estimate?> = _estimate.asStateFlow()
+    /** Unfiltered fixes, for consumers that do their own estimation (AR geo-registration). */
+    private val _raw = MutableStateFlow<Location?>(null)
+    val raw: StateFlow<Location?> = _raw.asStateFlow()
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -40,6 +43,7 @@ class LocationTracker(context: Context) : LocationListener {
     fun stop() = manager.removeUpdates(this)
 
     override fun onLocationChanged(location: Location) {
+        _raw.value = location
         val verticalAccuracy = if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters.toDouble() else null
         _estimate.value = filter.update(
             location.latitude,

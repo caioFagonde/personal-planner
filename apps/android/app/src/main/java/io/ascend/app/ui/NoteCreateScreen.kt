@@ -31,7 +31,7 @@ import org.json.JSONObject
 
 /** New note form; geotags with the Kalman-smoothed fix and the camera heading at save time. */
 @Composable
-fun NoteCreateScreen(onDone: (saved: Boolean) -> Unit) {
+fun NoteCreateScreen(presetGeo: JSONObject? = null, onDone: (saved: Boolean) -> Unit) {
     val context = LocalContext.current
     val tracker = remember { LocationTracker(context) }
     val orientation = remember { OrientationTracker(context) }
@@ -72,6 +72,7 @@ fun NoteCreateScreen(onDone: (saved: Boolean) -> Unit) {
             Checkbox(geotag, { geotag = it }, colors = CheckboxDefaults.colors(checkedColor = PhosphorGreen, uncheckedColor = MutedGreen))
             val status = when {
                 !geotag -> "Not geotagged"
+                presetGeo != null -> "Placed in AR ± %.0f m".format(presetGeo.optDouble("accuracy_m", 0.0))
                 fix == null -> "Waiting for a location fix…"
                 else -> "Geotag ± %.0f m%s".format(fix!!.accuracyM, if (fix!!.accuracyM > 10) " (stand still to improve)" else "")
             }
@@ -86,7 +87,7 @@ fun NoteCreateScreen(onDone: (saved: Boolean) -> Unit) {
                 if (saving || title.isBlank()) return@TerminalButton
                 saving = true
                 val current = fix
-                val geo = if (geotag && current != null) {
+                val geo = if (geotag && presetGeo != null) presetGeo else if (geotag && current != null) {
                     JSONObject().put("lat", current.lat).put("lon", current.lon).put("accuracy_m", current.accuracyM).apply {
                         current.altM?.let { put("alt_m", it) }
                         rotation?.let { r ->

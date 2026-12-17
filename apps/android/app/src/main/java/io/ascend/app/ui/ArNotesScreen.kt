@@ -57,7 +57,7 @@ private const val HOVER_M = 1.5
  * Tapping a card expands the note.
  */
 @Composable
-fun ArNotesScreen() {
+fun SensorArNotesScreen() {
     val context = LocalContext.current
     val tracker = remember { LocationTracker(context) }
     val orientation = remember { OrientationTracker(context) }

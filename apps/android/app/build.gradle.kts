@@ -12,8 +12,8 @@ android {
         applicationId = "io.ascend.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
 
         val ascendApiBaseUrl = (project.findProperty("ASCEND_API_BASE_URL") as String?)
             ?: System.getenv("ASCEND_API_BASE_URL")
@@ -82,6 +82,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+
+    implementation("com.google.ar:core:1.58.0")
 
     val cameraxVersion = "1.3.4"
     implementation("androidx.camera:camera-core:$cameraxVersion")

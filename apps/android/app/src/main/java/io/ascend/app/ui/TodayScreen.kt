@@ -31,6 +31,7 @@ fun TodayScreen(viewModel: TodayViewModel) {
     val day by viewModel.day.collectAsState()
     var tab by remember { mutableStateOf(MobileTab.TODAY) }
     var creatingNote by remember { mutableStateOf(false) }
+    var presetGeo by remember { mutableStateOf<org.json.JSONObject?>(null) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = SurfaceBg) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -66,14 +67,19 @@ fun TodayScreen(viewModel: TodayViewModel) {
                     MobileTab.TASKS -> TaskList(current.snapshot.tasks)
                     MobileTab.CAL -> CalendarList(current.snapshot.events)
                     MobileTab.NOTES -> if (creatingNote) {
-                        NoteCreateScreen { saved ->
+                        NoteCreateScreen(presetGeo) { saved ->
                             creatingNote = false
+                            presetGeo = null
                             if (saved) viewModel.refresh()
                         }
                     } else {
                         NotesList(current.snapshot.notes) { creatingNote = true }
                     }
-                    MobileTab.AR -> ArNotesScreen()
+                    MobileTab.AR -> io.ascend.app.ar.ArNotesScreen { geo ->
+                        presetGeo = geo
+                        creatingNote = true
+                        tab = MobileTab.NOTES
+                    }
                 }
             }
         }
