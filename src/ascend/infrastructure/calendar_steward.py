@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 from ascend.infrastructure.adapters import GmailSendingAdapter, GoogleCalendarAdapter
 
 SKIPPED_COLOR = "11"  # Tomato
+DONE_COLOR = "10"  # Basil
+STATUS_COLORS = {"done": DONE_COLOR, "skipped": SKIPPED_COLOR, "planned": None}
 LOOKBACK_DAYS = 14
 SEARCH_DAYS = 7
 STEP = timedelta(minutes=15)
@@ -63,6 +65,39 @@ class CalendarSteward:
         plan = next(c for c in calendars if c.get("summary") == self.plan_calendar)
         primary = next(c for c in calendars if c.get("primary"))
         return plan["id"], primary["id"], calendars
+
+    def sessions(self, day: date) -> list[dict[str, Any]]:
+        """Plan-calendar sessions for one day, with status read from the event color."""
+        plan_id, _, _ = self._calendars()
+        start = datetime.combine(day, time(0), self.tz)
+        items = self.calendar.list_events(
+            plan_id,
+            time_min=start.isoformat(),
+            time_max=(start + timedelta(days=1)).isoformat(),
+        )["items"]
+        by_color = {color: status for status, color in STATUS_COLORS.items()}
+        rows = []
+        for item in items:
+            if item.get("status") == "cancelled" or "dateTime" not in item.get("start", {}):
+                continue
+            rows.append(
+                {
+                    "id": item["id"],
+                    "title": item.get("summary", ""),
+                    "start": _parse(item["start"], self.tz).isoformat(),
+                    "end": _parse(item["end"], self.tz).isoformat(),
+                    "status": by_color.get(item.get("colorId"), "planned"),
+                    "description": item.get("description", ""),
+                }
+            )
+        return sorted(rows, key=lambda r: r["start"])
+
+    def set_status(self, event_id: str, status: str) -> dict[str, Any]:
+        if status not in STATUS_COLORS:
+            raise ValueError(f"status must be one of {sorted(STATUS_COLORS)}")
+        plan_id, _, _ = self._calendars()
+        updated = self.calendar.update_event(plan_id, event_id, {"colorId": STATUS_COLORS[status]})
+        return {"id": updated["id"], "title": updated.get("summary", ""), "status": status}
 
     def _busy(
         self, calendar_ids: list[str], start: datetime, end: datetime

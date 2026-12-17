@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -669,11 +669,19 @@ class AscendServices:
 
     # --- System Tools (bpytop, tmux, tldr, pet, taskwarrior) ---
     # --- Calendar steward ---
-    def run_calendar_steward(self, apply: bool = False, now: datetime | None = None) -> Any:
+    def _steward(self) -> Any:
         from ascend.infrastructure.calendar_steward import CalendarSteward
 
-        steward = CalendarSteward(self.google_calendar_adapter, self.gmail_adapter)
-        return steward.run(apply=apply, now=now)
+        return CalendarSteward(self.google_calendar_adapter, self.gmail_adapter)
+
+    def run_calendar_steward(self, apply: bool = False, now: datetime | None = None) -> Any:
+        return self._steward().run(apply=apply, now=now)
+
+    def list_plan_sessions(self, day: date | None = None) -> list[dict[str, Any]]:
+        return self._steward().sessions(day or date.today())
+
+    def set_plan_session_status(self, event_id: str, status: str) -> dict[str, Any]:
+        return self._steward().set_status(event_id, status)
 
     # --- AWS inventory ---
     def take_aws_snapshot(self, with_costs: bool = True) -> dict[str, Any]:

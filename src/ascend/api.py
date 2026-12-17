@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -100,6 +100,29 @@ async def get_health() -> HealthReport:
 @app.get("/api/v1/today", response_model=TodayDashboard)
 async def get_today() -> TodayDashboard:
     return services.get_today_dashboard()
+
+
+class SessionStatusRequest(BaseModel):
+    status: str
+
+
+@app.get("/api/v1/agenda")
+def api_agenda(day: date | None = None) -> list[dict[str, Any]]:
+    """Plan sessions for a day (default today) with status done/skipped/planned."""
+    try:
+        return services.list_plan_sessions(day)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/agenda/{event_id}/status")
+def api_agenda_status(event_id: str, request: SessionStatusRequest) -> dict[str, Any]:
+    try:
+        return services.set_plan_session_status(event_id, request.status)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/tasks", response_model=list[Task])

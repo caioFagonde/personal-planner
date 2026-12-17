@@ -23,11 +23,12 @@ import io.ascend.app.ui.theme.MutedGreen
 import io.ascend.app.ui.theme.PhosphorGreen
 import io.ascend.app.ui.theme.SurfaceBg
 
-private enum class MobileTab { TODAY, TASKS, CALENDAR, NOTES }
+private enum class MobileTab { TODAY, TASKS, CAL, NOTES }
 
 @Composable
 fun TodayScreen(viewModel: TodayViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val day by viewModel.day.collectAsState()
     var tab by remember { mutableStateOf(MobileTab.TODAY) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = SurfaceBg) {
@@ -52,9 +53,16 @@ fun TodayScreen(viewModel: TodayViewModel) {
                 }
                 is TodayUiState.Error -> OfflinePanel(current.message, viewModel::refresh)
                 is TodayUiState.Success -> when (tab) {
-                    MobileTab.TODAY -> TodayContent(current.snapshot.today, viewModel::refresh)
+                    MobileTab.TODAY -> TodayContent(
+                        current.snapshot.today,
+                        current.snapshot.sessions,
+                        day,
+                        viewModel::shiftDay,
+                        viewModel::markSession,
+                        viewModel::refresh
+                    )
                     MobileTab.TASKS -> TaskList(current.snapshot.tasks)
-                    MobileTab.CALENDAR -> CalendarList(current.snapshot.events)
+                    MobileTab.CAL -> CalendarList(current.snapshot.events)
                     MobileTab.NOTES -> NotesList(current.snapshot.notes)
                 }
             }
@@ -76,8 +84,29 @@ private fun TerminalBanner() {
 }
 
 @Composable
-private fun TodayContent(data: TodayDashboardData, refresh: () -> Unit) {
+private fun TodayContent(
+    data: TodayDashboardData,
+    sessions: List<PlanSession>,
+    day: java.time.LocalDate,
+    shiftDay: (Long) -> Unit,
+    mark: (String, String) -> Unit,
+    refresh: () -> Unit
+) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TerminalButton("◀", false, Modifier.width(56.dp)) { shiftDay(-1) }
+                val done = sessions.count { it.status == "done" }
+                Text(
+                    "${day.dayOfWeek.name.take(3)} $day · $done/${sessions.size} DONE",
+                    color = PhosphorGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp, modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                )
+                TerminalButton("▶", false, Modifier.width(56.dp)) { shiftDay(1) }
+            }
+        }
+        if (sessions.isEmpty()) item { TerminalPanel("SESSIONS", "No plan sessions") }
+        items(sessions, key = { it.id }) { session -> SessionRow(session, mark) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatCard("OPEN TASKS", data.openTaskCount.toString(), Modifier.weight(1f))
@@ -93,6 +122,30 @@ private fun TodayContent(data: TodayDashboardData, refresh: () -> Unit) {
         data.activeStudySubject?.let { subject -> item { TerminalPanel("ACTIVE STUDY", subject) } }
         item { TerminalPanel("RECENT NOTES", if (data.recentNotes.isEmpty()) "No notes" else data.recentNotes.joinToString("\n") { "• $it" }) }
         item { TerminalButton("REFRESH", false, Modifier.fillMaxWidth(), refresh) }
+    }
+}
+
+@Composable
+private fun SessionRow(session: PlanSession, mark: (String, String) -> Unit) {
+    val (badge, color) = when (session.status) {
+        "done" -> "✓" to PhosphorGreen
+        "skipped" -> "✗" to Amber
+        else -> "·" to MutedGreen
+    }
+    Column(Modifier.fillMaxWidth().border(1.dp, color, RectangleShape).padding(9.dp)) {
+        Text(
+            "$badge ${session.start.substring(11, 16)}–${session.end.substring(11, 16)}  ${session.title}",
+            color = color, fontFamily = FontFamily.Monospace, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TerminalButton("DONE", session.status == "done", Modifier.weight(1f)) {
+                mark(session.id, if (session.status == "done") "planned" else "done")
+            }
+            TerminalButton("SKIP", session.status == "skipped", Modifier.weight(1f)) {
+                mark(session.id, if (session.status == "skipped") "planned" else "skipped")
+            }
+        }
     }
 }
 
@@ -168,6 +221,6 @@ private fun TerminalButton(label: String, selected: Boolean, modifier: Modifier 
         ),
         modifier = modifier.border(1.dp, PhosphorGreen, RectangleShape)
     ) {
-        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
     }
 }

@@ -9,12 +9,28 @@ import java.net.URL
 class AscendApiClient(
     private val baseUrl: String = BuildConfig.ASCEND_API_BASE_URL.trimEnd('/')
 ) {
-    fun fetchWorkspace(): WorkspaceSnapshot = WorkspaceSnapshot(
+    fun fetchWorkspace(day: String): WorkspaceSnapshot = WorkspaceSnapshot(
         today = fetchToday(),
         tasks = fetchTasks(),
         notes = fetchNotes(),
-        events = fetchCalendarEvents()
+        events = fetchCalendarEvents(),
+        sessions = fetchAgenda(day)
     )
+
+    fun fetchAgenda(day: String): List<PlanSession> =
+        JSONArray(httpRequest("GET", "/api/v1/agenda?day=$day")).mapObjects { json ->
+            PlanSession(
+                id = json.getString("id"),
+                title = json.getString("title"),
+                start = json.getString("start"),
+                end = json.getString("end"),
+                status = json.getString("status")
+            )
+        }
+
+    fun setSessionStatus(id: String, status: String) {
+        httpRequest("POST", "/api/v1/agenda/$id/status", JSONObject().put("status", status).toString())
+    }
 
     fun fetchToday(): TodayDashboardData {
         val json = JSONObject(httpGet("/api/v1/today"))
@@ -61,12 +77,19 @@ class AscendApiClient(
             )
         }
 
-    private fun httpGet(path: String): String {
+    private fun httpGet(path: String): String = httpRequest("GET", path)
+
+    private fun httpRequest(method: String, path: String, body: String? = null): String {
         val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 3000
-        connection.readTimeout = 5000
+        connection.requestMethod = method
+        connection.connectTimeout = 5000
+        connection.readTimeout = 15000
         connection.setRequestProperty("Accept", "application/json")
+        if (body != null) {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+        }
         return try {
             val code = connection.responseCode
             if (code !in 200..299) {

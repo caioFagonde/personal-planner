@@ -44,7 +44,8 @@ async def test_tui_app_pilot_navigation() -> None:
         assert app.current_section == "TOOLS"
         assert nav.index == 8
 
-        # Test Right Arrow Focus Transfer in TASKS tab
+        # Test Right Arrow Focus Transfer in TASKS tab (needs at least one task card)
+        app.services.add_task("TUI focus test task")
         app.action_nav_tasks()
         app.query_one("#nav", ListView).focus()
         await pilot.press("right")

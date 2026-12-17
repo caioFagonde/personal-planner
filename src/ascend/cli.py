@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import typer
@@ -1396,3 +1396,68 @@ def calendar_steward(
     for title, old in report.unplaced:
         console.print(f" • [yellow]no slot[/yellow] {title} (was {old:%a %d %H:%M})")
     console.print(f"Today: {len(report.agenda)} events")
+
+
+_STATUS_MARK = {"done": "[green]✓[/green]", "skipped": "[red]✗[/red]", "planned": "[dim]·[/dim]"}
+
+
+def _parse_day(day: str | None) -> date:
+    if day in (None, "today"):
+        return date.today()
+    if day == "yesterday":
+        return date.today() - timedelta(days=1)
+    if day == "tomorrow":
+        return date.today() + timedelta(days=1)
+    return date.fromisoformat(day)
+
+
+@app.command(name="agenda")
+def agenda(
+    day: str = typer.Argument("today", help="today, yesterday, tomorrow or YYYY-MM-DD"),
+) -> None:
+    """Numbered plan sessions for a day with their status (use the numbers with done/skip)."""
+    sessions = AscendServices().list_plan_sessions(_parse_day(day))
+    if not sessions:
+        console.print("No plan sessions.")
+    for i, s in enumerate(sessions, 1):
+        start = datetime.fromisoformat(s["start"])
+        end = datetime.fromisoformat(s["end"])
+        console.print(f"{i:>2} {_STATUS_MARK[s['status']]} {start:%H:%M}–{end:%H:%M}  {s['title']}")
+
+
+def _mark(numbers: list[int], status: str, day: str) -> None:
+    services = AscendServices()
+    sessions = services.list_plan_sessions(_parse_day(day))
+    for n in numbers:
+        if not 1 <= n <= len(sessions):
+            console.print(f"[red]No session {n}[/red] (see 'ascend agenda {day}')")
+            continue
+        result = services.set_plan_session_status(sessions[n - 1]["id"], status)
+        console.print(f"{_STATUS_MARK[status]} {result['title']}")
+
+
+@app.command(name="done")
+def done(
+    numbers: list[int] = typer.Argument(..., help="Session numbers from 'ascend agenda'"),
+    day: str = typer.Option("today", "--day", "-d"),
+) -> None:
+    """Mark plan sessions done (green in Google Calendar)."""
+    _mark(numbers, "done", day)
+
+
+@app.command(name="skip")
+def skip(
+    numbers: list[int] = typer.Argument(..., help="Session numbers from 'ascend agenda'"),
+    day: str = typer.Option("today", "--day", "-d"),
+) -> None:
+    """Mark plan sessions skipped (red); the 07:00 steward reschedules them."""
+    _mark(numbers, "skipped", day)
+
+
+@app.command(name="undo")
+def undo(
+    numbers: list[int] = typer.Argument(..., help="Session numbers from 'ascend agenda'"),
+    day: str = typer.Option("today", "--day", "-d"),
+) -> None:
+    """Reset plan sessions to planned."""
+    _mark(numbers, "planned", day)

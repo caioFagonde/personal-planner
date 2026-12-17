@@ -191,6 +191,18 @@ def shift_events(
     return {"moved": len(events) - len(failed), "failed": failed}
 
 
+@server.tool()
+def plan_sessions(day: str = "") -> list[dict[str, Any]]:
+    """Ascend plan sessions for a day (YYYY-MM-DD, default today): done, skipped or planned."""
+    return services().list_plan_sessions(date.fromisoformat(day) if day else None)
+
+
+@server.tool()
+def mark_session(event_id: str, status: str) -> dict[str, Any]:
+    """Set a plan session's status: done (green), skipped (red; rescheduled at 07:00) or planned."""
+    return services().set_plan_session_status(event_id, status)
+
+
 # --- AWS ---
 
 

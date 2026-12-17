@@ -35,9 +35,18 @@ data class CalendarEventData(
     val location: String?
 )
 
+data class PlanSession(
+    val id: String,
+    val title: String,
+    val start: String,
+    val end: String,
+    val status: String
+)
+
 data class WorkspaceSnapshot(
     val today: TodayDashboardData,
     val tasks: List<TaskData>,
     val notes: List<NoteData>,
-    val events: List<CalendarEventData>
+    val events: List<CalendarEventData>,
+    val sessions: List<PlanSession>
 )

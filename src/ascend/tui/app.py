@@ -153,6 +153,52 @@ class GuidedTipsModalScreen(ModalScreen[None]):
             yield Button("CLOSE TIPS", id="btn-close-tips", classes="button-primary")
 
 
+class SessionMarkModalScreen(ModalScreen[None]):
+    """Mark today's plan sessions by number: '2 done', '3 skip', '1 undo' (several: '2 4 done')."""
+
+    STATUS_WORDS: ClassVar[dict[str, str]] = {
+        "d": "done",
+        "done": "done",
+        "s": "skipped",
+        "skip": "skipped",
+        "u": "planned",
+        "undo": "planned",
+    }
+
+    def compose(self) -> ComposeResult:
+        with Container(id="modal-dialog"):
+            yield Static("MARK PLAN SESSIONS // TODAY", classes="eyebrow")
+            yield Label("Numbers then done / skip / undo (e.g. '2 4 done', '3 s'):")
+            yield Input(placeholder="2 done", id="session-mark-input")
+            with Horizontal():
+                yield Button("APPLY", id="btn-apply-mark", classes="button-primary")
+                yield Button("CANCEL", id="btn-cancel-mark")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._apply()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-apply-mark":
+            self._apply()
+        else:
+            self.dismiss()
+
+    def _apply(self) -> None:
+        words = self.query_one("#session-mark-input", Input).value.lower().split()
+        status = self.STATUS_WORDS.get(words[-1]) if words else None
+        app = self.app
+        if not status or not isinstance(app, AscendApp):
+            self.app.notify("Use: <numbers> done|skip|undo", title="MARK", severity="warning")
+            return
+        sessions = app.services.list_plan_sessions()
+        for word in words[:-1]:
+            if word.isdigit() and 1 <= int(word) <= len(sessions):
+                result = app.services.set_plan_session_status(sessions[int(word) - 1]["id"], status)
+                app.notify(f"{status.upper()}: {result['title']}", title="PLAN")
+        app._update_content()
+        self.dismiss()
+
+
 class QuickCaptureModalScreen(ModalScreen[None]):
     """Quick Capture dialog allowing fast entry of raw text, title, tags, and classification."""
 
@@ -577,6 +623,7 @@ class AscendApp(App[None]):
         Binding("m", "new_note", "New Note"),
         Binding("a", "new_event", "New Event"),
         Binding("c", "quick_capture", "Capture"),
+        Binding("x", "mark_sessions", "Mark"),
         Binding("e", "edit_vim", "Edit", show=False),
         Binding("o", "open_obsidian", "Obsidian", show=False),
         Binding("v", "toggle_view", "View"),
@@ -853,6 +900,31 @@ class AscendApp(App[None]):
             classes="panel",
         )
         container.mount(stats_row)
+
+        marks = {"done": "[green]✓[/green]", "skipped": "[red]✗[/red]", "planned": "[dim]·[/dim]"}
+        session_widgets: list[Widget] = []
+        try:
+            sessions = self.services.list_plan_sessions()
+            done = sum(s["status"] == "done" for s in sessions)
+            session_widgets.append(
+                Static(
+                    f"PLAN SESSIONS :: {done}/{len(sessions)} DONE   \\[x] mark", classes="eyebrow"
+                )
+            )
+            for i, s in enumerate(sessions, 1):
+                start = datetime.fromisoformat(s["start"])
+                end = datetime.fromisoformat(s["end"])
+                session_widgets.append(
+                    Static(f" {i:>2} {marks[s['status']]} {start:%H:%M}–{end:%H:%M}  {s['title']}")
+                )
+            if not sessions:
+                session_widgets.append(Static(" No plan sessions today."))
+        except Exception as exc:
+            session_widgets = [
+                Static("PLAN SESSIONS", classes="eyebrow"),
+                Static(f"[yellow]Google Calendar unavailable:[/yellow] {exc}"),
+            ]
+        container.mount(Container(*session_widgets, classes="panel"))
         container.mount(AsciiActivityWidget(classes="ascii-widget"))
 
         if dashboard.activeStudySubject:
@@ -1397,6 +1469,9 @@ class AscendApp(App[None]):
 
     def action_quick_capture(self) -> None:
         self.push_screen(QuickCaptureModalScreen())
+
+    def action_mark_sessions(self) -> None:
+        self.push_screen(SessionMarkModalScreen())
 
     def action_focus_navigation(self) -> None:
         try:
