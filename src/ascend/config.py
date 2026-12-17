@@ -61,6 +61,20 @@ class Settings(BaseSettings):
     fx_base: str = "BRL"
     fx_symbols: str = "USD,EUR"
 
+    # Terminal tools (see infrastructure/extended_tools.py and public_tools.py)
+    dsn_url: str = "https://eyes.nasa.gov/dsn/data/dsn.xml"
+    dsn_config_url: str = "https://eyes.nasa.gov/dsn/config.xml"
+    nasa_apod_url: str = "https://api.nasa.gov/planetary/apod"
+    nasa_api_key: str = "DEMO_KEY"
+    periodic_table_url: str = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/JSON"
+    wttr_url: str = "https://wttr.in"
+    hget_max_bytes: int = 2_000_000
+    tool_timeout_seconds: float = 15.0
+    birdnet_command: str = "birdnet-analyze"
+    birdnet_timeout_seconds: float = 600.0
+    bibliography_path: Path | None = None
+    skyfield_ephemeris: str = "de421.bsp"
+
     aws_profile: str | None = None
     aws_credit_total: float = 100.0
 

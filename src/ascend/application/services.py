@@ -14,6 +14,7 @@ from ascend.domain.models import (
     ColorAnalysis,
     ContactProfile,
     FileArtifact,
+    GrpcInspection,
     GuidedSetupStatus,
     HealthReport,
     IngestionJob,
@@ -24,11 +25,10 @@ from ascend.domain.models import (
     Note,
     NoteLink,
     OutboxMessage,
-    ParallelAgent,
     ReconciliationPlan,
     RSSFeed,
     RSSItem,
-    SkyConstellation,
+    SkyView,
     Snippet,
     SpacecraftSignal,
     SpeciesIdentification,
@@ -40,6 +40,7 @@ from ascend.domain.models import (
     TaskCommunicationIntent,
     TaskPriority,
     TerminalSession,
+    TimerStatus,
     TLDRPage,
     TodayDashboard,
     VaultGraph,
@@ -77,30 +78,19 @@ from ascend.infrastructure.communications import (
 )
 from ascend.infrastructure.database import DatabaseManager, NoteLinkModel
 from ascend.infrastructure.extended_tools import (
-    ArtTimerAdapter,
-    AsciiWeatherAnimator,
-    AstrotermPlanetarium,
     BirdaAudioIdentifier,
-    DeepSpaceAdapter,
-    DeezerPlayerAdapter,
-    GoogleCalendarCLIAdapter,
     GrpcClientAdapter,
-    HgetTextRenderer,
     LowchartsRenderer,
     MandelbrotGenerator,
-    MapsciiViewer,
-    MarkdownTerminalViewer,
-    NasaApodFetcher,
+    MediaPlayerAdapter,
     NetworkScannerAdapter,
-    ObsidianVaultCLIAdapter,
     PapisBibliographyManager,
-    ParallelAgentPool,
     PastelColorManipulator,
-    PeriodicTableExplorer,
     QalculateMathAdapter,
     SparklineGenerator,
+    TimeLogStore,
+    TimerStore,
     VisidataInspector,
-    WatsonTimeTracker,
 )
 from ascend.infrastructure.files import FilesystemManager
 from ascend.infrastructure.gantt import MermaidGanttGenerator
@@ -152,29 +142,23 @@ class AscendServices:
         self.session_manager = TerminalSessionManager()
         self.tldr_manager = TLDRManager()
 
-        self.space_adapter = DeepSpaceAdapter()
-        self.network_adapter = NetworkScannerAdapter()
         from ascend.infrastructure.open_data import OpenDataService
+        from ascend.infrastructure.public_tools import PublicTools
 
         self.open_data = OpenDataService(self.settings)
-        self.agent_pool = ParallelAgentPool()
-        self.grpc_adapter = GrpcClientAdapter()
-        self.media_player = DeezerPlayerAdapter()
+        self.public_tools = PublicTools(self.settings, self.open_data)
+        tool_timeout = self.settings.tool_timeout_seconds
+        self.network_adapter = NetworkScannerAdapter(tool_timeout)
+        self.grpc_adapter = GrpcClientAdapter(tool_timeout)
+        self.media_player = MediaPlayerAdapter(tool_timeout)
 
-        self.art_timer = ArtTimerAdapter()
-        self.watson_tracker = WatsonTimeTracker()
-        self.vault_cli = ObsidianVaultCLIAdapter()
-        self.gcal_cli = GoogleCalendarCLIAdapter()
-        self.md_viewer = MarkdownTerminalViewer()
-        self.math_calc = QalculateMathAdapter()
-        self.papis_bib = PapisBibliographyManager()
-        self.ascii_weather = AsciiWeatherAnimator()
-        self.hget_reader = HgetTextRenderer()
-        self.mapscii_viewer = MapsciiViewer()
-        self.nasa_apod = NasaApodFetcher()
-        self.periodic_table = PeriodicTableExplorer()
-        self.astro_planetarium = AstrotermPlanetarium()
-        self.birda_identifier = BirdaAudioIdentifier()
+        self.art_timer = TimerStore(self.settings.home / "timer.json")
+        self.watson_tracker = TimeLogStore(self.settings.home / "time_log.json")
+        self.math_calc = QalculateMathAdapter(tool_timeout)
+        self.papis_bib = PapisBibliographyManager(self.settings.bibliography_path, tool_timeout)
+        self.birda_identifier = BirdaAudioIdentifier(
+            self.settings.birdnet_command, self.settings.birdnet_timeout_seconds
+        )
         self.visidata_inspector = VisidataInspector()
 
         self.mandelbrot = MandelbrotGenerator()
@@ -727,9 +711,9 @@ class AscendServices:
     def list_snippets(self) -> list[Snippet]:
         return self.snippet_repo.list_all()
 
-    # --- Extended Tools (ls-horizons, netscanner, Raijin, amux, chiko, newsboat, dzr) ---
+    # --- Terminal tools: real sources or ToolStateError (see extended_tools/public_tools) ---
     def get_deep_space_telemetry(self) -> list[SpacecraftSignal]:
-        return self.space_adapter.get_active_signals()
+        return self.public_tools.deep_space()
 
     def scan_network(self) -> list[NetworkDevice]:
         return self.network_adapter.scan_subnet()
@@ -748,18 +732,14 @@ class AscendServices:
             wind_kmh=now["wind_kmh"],
         )
 
-    def list_parallel_agents(self) -> list[ParallelAgent]:
-        return self.agent_pool.list_agents()
-
-    def spawn_parallel_agent(self, task_description: str) -> ParallelAgent:
-        return self.agent_pool.spawn_agent(task_description)
-
-    def inspect_grpc_endpoint(self, endpoint: str) -> dict[str, Any]:
-        return self.grpc_adapter.inspect_endpoint(endpoint)
+    def inspect_grpc_endpoint(self, endpoint: str, plaintext: bool = True) -> GrpcInspection:
+        return self.grpc_adapter.inspect_endpoint(endpoint, plaintext=plaintext)
 
     def list_rss_feeds(self) -> list[RSSFeed]:
         feeds = self.open_data.headlines().get("feeds", [])
-        return [RSSFeed(title=f["title"], url=f["url"], unread_count=len(f["items"])) for f in feeds]
+        return [
+            RSSFeed(title=f["title"], url=f["url"], unread_count=len(f["items"])) for f in feeds
+        ]
 
     def get_rss_feed_items(self, feed_title: str) -> list[RSSItem]:
         for feed in self.open_data.headlines().get("feeds", []):
@@ -773,12 +753,20 @@ class AscendServices:
     def get_media_status(self) -> MediaPlayerStatus:
         return self.media_player.get_status()
 
-    def play_media_track(self, query: str) -> MediaPlayerStatus:
-        return self.media_player.play_track(query)
+    def play_media_track(self, uri: str | None = None) -> MediaPlayerStatus:
+        """Resume playback, or open a URI (file/stream/spotify:...) in the MPRIS player."""
+        if uri:
+            return self.media_player.open_uri(uri)
+        return self.media_player.control("play")
 
-    # --- 15 Tool Adapters ---
-    def start_art_timer(self, minutes: int = 25) -> str:
-        return self.art_timer.start_timer(minutes)
+    def control_media(self, action: str) -> MediaPlayerStatus:
+        return self.media_player.control(action)
+
+    def start_art_timer(self, minutes: int = 25, label: str = "study") -> TimerStatus:
+        return self.art_timer.start(minutes, label)
+
+    def get_timer_status(self) -> TimerStatus | None:
+        return self.art_timer.status()
 
     def log_watson_time(self, project: str, minutes: int, tags: list[str]) -> WatsonTimeEntry:
         return self.watson_tracker.log_time(project, minutes, tags)
@@ -786,38 +774,26 @@ class AscendServices:
     def list_watson_entries(self) -> list[WatsonTimeEntry]:
         return self.watson_tracker.list_entries()
 
-    def query_vault_cli(self, query: str) -> list[dict[str, str]]:
-        return self.vault_cli.query_vault(query)
-
-    def list_gcal_agenda(self) -> list[dict[str, str]]:
-        return self.gcal_cli.list_agenda()
-
-    def render_markdown_file(self, file_path: str) -> str:
-        return self.md_viewer.render_markdown(file_path)
-
     def calculate_math(self, expression: str) -> MathCalculationResult:
         return self.math_calc.calculate(expression)
 
     def list_papis_bibliography(self) -> list[BibliographyDocument]:
         return self.papis_bib.list_papers()
 
-    def get_ascii_weather(self, location: str = "Local") -> str:
-        return self.ascii_weather.get_ascii_art(location)
+    def get_ascii_weather(self) -> str:
+        return self.public_tools.ascii_weather()
 
     def fetch_hget_text(self, url: str) -> str:
-        return self.hget_reader.fetch_text(url)
-
-    def render_mapscii(self, lat: float = 37.77, lon: float = -122.41) -> str:
-        return self.mapscii_viewer.render_map(lat, lon)
+        return self.public_tools.fetch_text(url)
 
     def get_nasa_apod(self) -> NasaApod:
-        return self.nasa_apod.get_apod()
+        return self.public_tools.apod()
 
     def get_periodic_element(self, query: str) -> ChemicalElement:
-        return self.periodic_table.get_element(query)
+        return self.public_tools.element(query)
 
-    def get_astro_sky(self) -> SkyConstellation:
-        return self.astro_planetarium.get_sky_view()
+    def get_astro_sky(self) -> SkyView:
+        return self.public_tools.sky()
 
     def identify_bird_audio(self, audio_path: str) -> SpeciesIdentification:
         return self.birda_identifier.identify_audio(audio_path)

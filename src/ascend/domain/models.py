@@ -301,12 +301,20 @@ class HealthReport(BaseModel):
 
 
 class SpacecraftSignal(BaseModel):
+    """One spacecraft link on a Deep Space Network dish (NASA DSN Now)."""
+
     spacecraft: str
+    spacecraft_code: str = ""
     dish: str
-    up_freq_ghz: float
-    down_freq_ghz: float
-    data_rate_kbps: float
-    range_km: float
+    station: str = ""
+    up_freq_ghz: float | None = None
+    down_freq_ghz: float | None = None
+    up_band: str | None = None
+    down_band: str | None = None
+    data_rate_kbps: float | None = None
+    range_km: float | None = None
+    rtlt_s: float | None = None
+    activity: str = ""
 
 
 class WeatherReport(BaseModel):
@@ -319,19 +327,16 @@ class WeatherReport(BaseModel):
 
 
 class NetworkDevice(BaseModel):
+    """A neighbour seen in the kernel ARP/NDP table. Nothing here is probed or guessed."""
+
     ip: str
     mac: str
     hostname: str = "unknown"
     vendor: str = "unknown"
+    interface: str | None = None
+    state: str | None = None
+    source: str = ""
     active_ports: list[int] = Field(default_factory=list)
-
-
-class ParallelAgent(BaseModel):
-    id: str = Field(default_factory=generate_id)
-    name: str
-    status: str = "idle"
-    current_task: str | None = None
-    model_endpoint: str = "http://127.0.0.1:8080"
 
 
 class RSSFeed(BaseModel):
@@ -349,12 +354,33 @@ class RSSItem(BaseModel):
 
 
 class MediaPlayerStatus(BaseModel):
+    """MPRIS player state as reported by playerctl; status is 'no_player' when none runs."""
+
     status: str = "idle"
-    track_title: str = "None"
-    artist: str = "None"
-    album: str = "None"
+    player: str | None = None
+    track_title: str = ""
+    artist: str = ""
+    album: str = ""
     duration_sec: int = 0
     position_sec: int = 0
+
+
+class GrpcInspection(BaseModel):
+    endpoint: str
+    status: str
+    protocol: str = "gRPC / HTTP/2"
+    plaintext: bool = True
+    reflection_enabled: bool
+    services: list[str] = Field(default_factory=list)
+
+
+class TimerStatus(BaseModel):
+    label: str
+    minutes: int
+    started_at: datetime
+    ends_at: datetime
+    remaining_sec: int
+    finished: bool
 
 
 class WatsonTimeEntry(BaseModel):
@@ -369,15 +395,18 @@ class MathCalculationResult(BaseModel):
     expression: str
     result: str
     unit: str | None = None
+    engine: str = "builtin"
 
 
 class BibliographyDocument(BaseModel):
     id: str = Field(default_factory=generate_id)
+    key: str = ""
     title: str
     author: str
-    year: int
+    year: int | None = None
     doi: str | None = None
     tags: list[str] = Field(default_factory=list)
+    source: str = ""
 
 
 class NasaApod(BaseModel):
@@ -386,6 +415,8 @@ class NasaApod(BaseModel):
     explanation: str
     url: str
     media_type: str = "image"
+    hdurl: str | None = None
+    copyright: str | None = None
 
 
 class ChemicalElement(BaseModel):
@@ -394,33 +425,56 @@ class ChemicalElement(BaseModel):
     name: str
     mass: float
     category: str
+    electron_configuration: str | None = None
+    standard_state: str | None = None
+    year_discovered: str | None = None
 
 
-class SkyConstellation(BaseModel):
+class SkyBody(BaseModel):
     name: str
-    visible_stars: int
-    phase_moon: str
-    brightest_star: str
+    altitude_deg: float
+    azimuth_deg: float
+    distance_au: float
+    above_horizon: bool
+
+
+class SkyView(BaseModel):
+    """Apparent positions computed with skyfield for the stored location."""
+
+    place: str
+    latitude: float
+    longitude: float
+    observed_at: datetime
+    bodies: list[SkyBody] = Field(default_factory=list)
+    moon_phase_deg: float
+    moon_illumination_pct: float
+    moon_phase_name: str
 
 
 class SpeciesIdentification(BaseModel):
+    """Top BirdNET detection for a recording; species_name is None when nothing was heard."""
+
     audio_file: str
-    species_name: str
-    confidence_pct: float
-    family: str
+    species_name: str | None = None
+    common_name: str | None = None
+    confidence_pct: float = 0.0
+    start_s: float | None = None
+    end_s: float | None = None
+    detections: int = 0
 
 
 class VisidataSheetInfo(BaseModel):
     source_name: str
     row_count: int
     column_names: list[str] = Field(default_factory=list)
+    format: str = ""
 
 
 class ColorAnalysis(BaseModel):
     hex_code: str
     rgb: tuple[int, int, int]
     hsl: tuple[int, int, int]
-    name: str = "Phosphor Green"
+    name: str = "custom"
 
 
 class GuidedSetupStatus(BaseModel):

@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -8,6 +10,7 @@ from rich.table import Table
 
 from ascend.application.services import AscendServices
 from ascend.config import Settings
+from ascend.domain.models import MediaPlayerStatus, TimerStatus
 
 app = typer.Typer(no_args_is_help=True, help="Ascend personal operations microlith")
 task_app = typer.Typer(help="Manage tasks")
@@ -644,48 +647,67 @@ def sync_reconcile(
 snippet_app = typer.Typer(help="Manage command snippets (pet)")
 session_app = typer.Typer(help="Manage terminal multiplexer sessions (tmux)")
 system_app = typer.Typer(help="Manage system status & resource monitor (bpytop)")
-space_app = typer.Typer(help="Deep Space Network spacecraft telemetry (ls-horizons)")
-net_app = typer.Typer(help="Local network device scanner (netscanner)")
-amux_app = typer.Typer(help="Parallel llama.cpp coding agent pool (amux)")
-grpc_app = typer.Typer(help="gRPC client and inspection seam (chiko)")
+space_app = typer.Typer(help="NASA Deep Space Network live links (DSN Now)")
+net_app = typer.Typer(help="Neighbours in the kernel ARP/NDP table (ip neigh)")
+grpc_app = typer.Typer(help="gRPC reflection inspector (grpcurl)")
 rss_app = typer.Typer(help="Terminal RSS feed subscriber and reader (newsboat)")
-media_app = typer.Typer(help="Deezer audio player and study session media (dzr)")
+media_app = typer.Typer(help="MPRIS media player control (playerctl)")
 
 app.add_typer(snippet_app, name="snippet")
 app.add_typer(session_app, name="session")
 app.add_typer(system_app, name="system")
 app.add_typer(space_app, name="space")
 app.add_typer(net_app, name="net")
-app.add_typer(amux_app, name="amux")
 app.add_typer(grpc_app, name="grpc")
 app.add_typer(rss_app, name="rss")
 app.add_typer(media_app, name="media")
 
 
-# --- Space Subcommands (ls-horizons) ---
+@contextmanager
+def _tool_errors() -> Iterator[None]:
+    """Print a tool's honest failure state and exit non-zero instead of a traceback."""
+    from ascend.infrastructure.extended_tools import ToolStateError
+
+    try:
+        yield
+    except ToolStateError as exc:
+        console.print(f"[yellow]{exc.status.upper()}:[/yellow] {exc.detail}")
+        raise typer.Exit(1) from exc
+    except (ValueError, LookupError, FileNotFoundError) as exc:
+        console.print(f"[red]ERROR:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+
+def _num(value: float | None, fmt: str, unit: str = "") -> str:
+    return "-" if value is None else f"{value:{fmt}}{unit}"
+
+
+# --- Space Subcommands (NASA DSN Now) ---
 @space_app.command(name="telemetry")
 def space_telemetry() -> None:
-    """Display real-time NASA Deep Space Network spacecraft signals."""
-    services = AscendServices()
-    signals = services.get_deep_space_telemetry()
-    console.print("[bold green]NASA DEEP SPACE NETWORK REAL-TIME TELEMETRY[/bold green]")
+    """Spacecraft currently linked to NASA Deep Space Network dishes (DSN Now)."""
+    with _tool_errors():
+        signals = AscendServices().get_deep_space_telemetry()
+    console.print(f"[bold green]NASA DEEP SPACE NETWORK :: {len(signals)} LINKS[/bold green]")
     for sig in signals:
         console.print(
-            f" • [bold green]{sig.spacecraft}[/bold green] | {sig.dish} | {sig.range_km:,.0f} km"
+            f" • [bold green]{sig.spacecraft:<24}[/bold green] {sig.station:<9} {sig.dish:<6}"
+            f" down {sig.down_band or '-'} {_num(sig.data_rate_kbps, ',.1f', ' kb/s')}"
+            f" | range {_num(sig.range_km, ',.0f', ' km')}"
         )
 
 
-# --- Net Subcommands (netscanner) ---
+# --- Net Subcommands (kernel neighbour table) ---
 @net_app.command(name="scan")
 def net_scan() -> None:
-    """Scan local subnet for active devices and open ports."""
-    services = AscendServices()
-    devices = services.scan_network()
-    console.print(f"[bold green]LOCAL NETWORK SCANNER ({len(devices)} active nodes)[/bold green]")
+    """List neighbours from the ARP/NDP table (no probing, no port scan)."""
+    with _tool_errors():
+        devices = AscendServices().scan_network()
+    console.print(f"[bold green]NETWORK NEIGHBOURS ({len(devices)})[/bold green]")
     for dev in devices:
-        ports = ", ".join(str(p) for p in dev.active_ports)
         console.print(
-            f" • [cyan]{dev.ip:<15}[/cyan] ({dev.mac}) | [bold]{dev.hostname}[/bold] [{ports}]"
+            f" • [cyan]{dev.ip:<26}[/cyan] {dev.mac} on {dev.interface or '?'}"
+            f" [{dev.state or dev.source}]"
         )
 
 
@@ -749,37 +771,19 @@ def news() -> None:
             console.print(f"  • {item['title']}")
 
 
-# --- Amux Subcommands (amux) ---
-@amux_app.command(name="list")
-def amux_list() -> None:
-    """List active parallel coding agents."""
-    services = AscendServices()
-    agents = services.list_parallel_agents()
-    console.print(f"[bold green]AMUX PARALLEL CODING AGENTS ({len(agents)} active)[/bold green]")
-    for ag in agents:
-        console.print(
-            f" • [bold green]{ag.name}[/bold green] [{ag.status.upper()}] -> {ag.current_task}"
-        )
-
-
-@amux_app.command(name="spawn")
-def amux_spawn(prompt: str = typer.Argument(..., help="Coding prompt/task")) -> None:
-    """Spawn a parallel local LLM coding agent."""
-    services = AscendServices()
-    ag = services.spawn_parallel_agent(prompt)
-    console.print(f"[bold green]SPAWNED AMUX AGENT:[/bold green] {ag.name} -> '{ag.current_task}'")
-
-
-# --- gRPC Subcommand (chiko) ---
+# --- gRPC Subcommand (grpcurl) ---
 @grpc_app.command(name="inspect")
-def grpc_inspect(endpoint: str = typer.Argument("127.0.0.1:50051", help="gRPC endpoint")) -> None:
-    """Inspect gRPC service reflection and contract methods."""
-    services = AscendServices()
-    info = services.inspect_grpc_endpoint(endpoint)
-    console.print(f"[bold green]CHIKO gRPC INSPECTION[/bold green] :: {endpoint}")
-    console.print(f"  Status   : [green]{info['status']}[/green]")
-    console.print(f"  Protocol : [green]{info['protocol']}[/green]")
-    console.print(f"  Services : {', '.join(info['services'])}")
+def grpc_inspect(
+    endpoint: str = typer.Argument("127.0.0.1:50051", help="gRPC endpoint host:port"),
+    tls: bool = typer.Option(False, "--tls", help="Use TLS instead of plaintext"),
+) -> None:
+    """List services via gRPC server reflection (needs grpcurl on PATH)."""
+    with _tool_errors():
+        info = AscendServices().inspect_grpc_endpoint(endpoint, plaintext=not tls)
+    console.print(f"[bold green]gRPC INSPECTION[/bold green] :: {endpoint}")
+    console.print(f"  Status     : [green]{info.status}[/green]")
+    console.print(f"  Reflection : {'enabled' if info.reflection_enabled else 'not supported'}")
+    console.print(f"  Services   : {', '.join(info.services) or '-'}")
 
 
 # --- RSS Subcommands (newsboat) ---
@@ -804,23 +808,55 @@ def rss_read(feed: str = typer.Option("Ascend Microlith Release Notes", "--feed"
         console.print(f"   [dim]{it.summary}[/dim]\n")
 
 
-# --- Media Subcommands (dzr) ---
+# --- Media Subcommands (playerctl / MPRIS) ---
+def _print_media(st: MediaPlayerStatus) -> None:
+    if st.status == "no_player":
+        console.print("[yellow]No MPRIS media player is running.[/yellow]")
+        return
+    console.print(
+        f"[bold green]MEDIA :: {st.player or 'player'}[/bold green] [{st.status.upper()}]"
+    )
+    console.print(f"  Track : [bold green]{st.track_title or '-'}[/bold green]")
+    console.print(f"  Artist: {st.artist or '-'}")
+    console.print(f"  Album : {st.album or '-'}")
+    if st.duration_sec:
+        console.print(
+            f"  Time  : {st.position_sec // 60}:{st.position_sec % 60:02d}"
+            f" / {st.duration_sec // 60}:{st.duration_sec % 60:02d}"
+        )
+
+
 @media_app.command(name="status")
 def media_status() -> None:
-    """View active audio player status."""
-    services = AscendServices()
-    st = services.get_media_status()
-    console.print(f"[bold green]DZR AUDIO PLAYER STATUS[/bold green] [{st.status.upper()}]")
-    console.print(f"  Track : [bold green]{st.track_title}[/bold green]")
-    console.print(f"  Artist: {st.artist}")
-    console.print(f"  Album : {st.album}")
+    """Show what the running MPRIS player (Deezer, Spotify, mpv...) is playing."""
+    with _tool_errors():
+        st = AscendServices().get_media_status()
+    _print_media(st)
 
 
-timer_app = typer.Typer(help="ASCII study timer with notifications (arttime)")
-watson_app = typer.Typer(help="Client time tracking & work log reports (Watson)")
-papis_app = typer.Typer(help="Academic document & bibliography manager (papis)")
-bird_app = typer.Typer(help="Audio bird species identification (birda)")
-visidata_app = typer.Typer(help="Tabular dataset discovery tool (visidata)")
+@media_app.command(name="play")
+def media_play(uri: str = typer.Argument("", help="Optional URI to open; else resume")) -> None:
+    """Resume playback, or open a URI in the player."""
+    with _tool_errors():
+        st = AscendServices().play_media_track(uri or None)
+    _print_media(st)
+
+
+@media_app.command(name="control")
+def media_control(
+    action: str = typer.Argument(..., help="play, pause, play-pause, next, previous, stop"),
+) -> None:
+    """Send a transport command to the running player."""
+    with _tool_errors():
+        st = AscendServices().control_media(action)
+    _print_media(st)
+
+
+timer_app = typer.Typer(help="Study countdown timer with desktop notification")
+watson_app = typer.Typer(help="Work time log and per-project report (local JSON store)")
+papis_app = typer.Typer(help="Bibliography from a .bib file or papis")
+bird_app = typer.Typer(help="Bird species identification from audio (BirdNET-Analyzer)")
+visidata_app = typer.Typer(help="Row/column summary of a CSV/TSV/JSON dataset")
 
 app.add_typer(timer_app, name="timer")
 app.add_typer(watson_app, name="watson")
@@ -829,106 +865,196 @@ app.add_typer(bird_app, name="bird")
 app.add_typer(visidata_app, name="visidata")
 
 
-# --- Timer Subcommand (arttime) ---
+# --- Timer Subcommands (stored countdown) ---
+def _print_timer(st: TimerStatus) -> None:
+    left = f"{st.remaining_sec // 60}m{st.remaining_sec % 60:02d}s left"
+    state = "[bold green]DONE[/bold green]" if st.finished else left
+    console.print(
+        f"[bold green]TIMER :: {st.label.upper()}[/bold green] {st.minutes}m, "
+        f"ends {st.ends_at.astimezone():%H:%M} :: {state}"
+    )
+
+
 @timer_app.command(name="start")
-def timer_start(mins: int = typer.Argument(25, help="Timer duration in minutes")) -> None:
-    """Start ASCII study timer with notifications (arttime)."""
-    services = AscendServices()
-    msg = services.start_art_timer(mins)
-    console.print(f"[bold green]{msg}[/bold green]")
+def timer_start(
+    mins: int = typer.Argument(25, help="Timer duration in minutes"),
+    label: str = typer.Option("study", "--label", "-l"),
+    wait: bool = typer.Option(False, "--wait", "-w", help="Count down here and notify at the end"),
+) -> None:
+    """Start a study timer (stored, so 'timer status' works from anywhere)."""
+    import shutil
+    import subprocess
+    import time
+
+    with _tool_errors():
+        st = AscendServices().start_art_timer(mins, label)
+    _print_timer(st)
+    if not wait:
+        return
+    from rich.live import Live
+
+    with Live(console=console, refresh_per_second=2) as live:
+        while (remaining := (st.ends_at - datetime.now(UTC)).total_seconds()) > 0:
+            live.update(f"[bold green]{int(remaining) // 60:02d}:{int(remaining) % 60:02d}[/]")
+            time.sleep(0.5)
+    console.print(f"[bold green]{label.upper()} TIMER DONE[/bold green]\a")
+    if notify := shutil.which("notify-send"):
+        subprocess.run([notify, "Ascend", f"{label} timer done"], check=False, timeout=5)
 
 
-# --- Watson Subcommands (Watson) ---
+@timer_app.command(name="status")
+def timer_status() -> None:
+    """Show the current timer."""
+    st = AscendServices().get_timer_status()
+    if st is None:
+        console.print("No timer started. Run 'ascend timer start'.")
+        raise typer.Exit(1)
+    _print_timer(st)
+
+
+# --- Time log Subcommands (local JSON work log) ---
 @watson_app.command(name="log")
 def watson_log(
     project: str = typer.Argument(..., help="Project name"),
     mins: int = typer.Argument(..., help="Duration in minutes"),
     tags: str = typer.Option("", "--tags", "-t", help="Comma-separated tags"),
 ) -> None:
-    """Log work time for a client project (Watson)."""
-    services = AscendServices()
+    """Log work time for a project (stored in the Ascend home)."""
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-    entry = services.log_watson_time(project, mins, tag_list)
-    console.print(
-        f"[bold green]WATSON LOGGED:[/bold green] {entry.project} ({entry.duration_minutes}m)"
-    )
+    with _tool_errors():
+        entry = AscendServices().log_watson_time(project, mins, tag_list)
+    console.print(f"[bold green]LOGGED:[/bold green] {entry.project} ({entry.duration_minutes}m)")
 
 
 @watson_app.command(name="report")
 def watson_report() -> None:
-    """Generate Watson work log report."""
-    services = AscendServices()
-    entries = services.list_watson_entries()
-    console.print(f"[bold green]WATSON REPORT ({len(entries)})[/bold green]")
+    """Work log report: entries and totals per project."""
+    entries = AscendServices().list_watson_entries()
+    console.print(f"[bold green]WORK LOG ({len(entries)} entries)[/bold green]")
+    totals: dict[str, int] = {}
     for e in entries:
-        console.print(f" • [bold green]{e.project:<20}[/bold green] | {e.duration_minutes}m")
+        totals[e.project] = totals.get(e.project, 0) + e.duration_minutes
+        console.print(
+            f" • {e.started_at.astimezone():%Y-%m-%d %H:%M}"
+            f" [bold green]{e.project:<20}[/bold green] {e.duration_minutes}m {' '.join('+' + t for t in e.tags)}"
+        )
+    for project, minutes in sorted(totals.items()):
+        console.print(f"   TOTAL {project:<20} {minutes // 60}h{minutes % 60:02d}m")
 
 
 @app.command(name="calc")
 def calculate(expr: str = typer.Argument(..., help="Math or unit expression to calculate")) -> None:
-    """Calculate math or unit conversion (Qalculate)."""
-    services = AscendServices()
-    res = services.calculate_math(expr)
+    """Calculate with qalc when installed (units, currency), else safe arithmetic."""
+    with _tool_errors():
+        res = AscendServices().calculate_math(expr)
     u_str = f" {res.unit}" if res.unit else ""
-    console.print(f"[bold green]CALC:[/bold green] {res.expression} = {res.result}{u_str}")
+    console.print(
+        f"[bold green]CALC ({res.engine}):[/bold green] {res.expression} = {res.result}{u_str}"
+    )
 
 
-# --- Papis Subcommands (papis) ---
+# --- Bibliography Subcommands (.bib file or papis) ---
 @papis_app.command(name="list")
 def papis_list() -> None:
-    """List bibliography documents and academic papers (papis)."""
-    services = AscendServices()
-    papers = services.list_papis_bibliography()
-    console.print(f"[bold green]PAPIS ({len(papers)})[/bold green]")
+    """List bibliography entries from ASCEND_BIBLIOGRAPHY_PATH or papis."""
+    with _tool_errors():
+        papers = AscendServices().list_papis_bibliography()
+    console.print(f"[bold green]BIBLIOGRAPHY ({len(papers)})[/bold green]")
     for p in papers:
-        console.print(f" • [bold]{p.title}[/bold] ({p.author}, {p.year}) | DOI: {p.doi}")
+        doi = f" | DOI: {p.doi}" if p.doi else ""
+        console.print(f" • [bold]{p.title}[/bold] ({p.author}, {p.year or 'n.d.'}){doi}")
 
 
-# --- NASA APOD Command (nasa-cli) ---
+# --- NASA APOD Command ---
 @app.command(name="apod")
 def nasa_apod() -> None:
-    """View NASA Astronomy Picture of the Day (nasa-cli)."""
-    services = AscendServices()
-    apod = services.get_nasa_apod()
+    """NASA Astronomy Picture of the Day (api.nasa.gov)."""
+    with _tool_errors():
+        apod = AscendServices().get_nasa_apod()
     console.print(f"[bold green]APOD :: {apod.title.upper()}[/bold green] ({apod.date})")
-    console.print(f"  URL: {apod.url}")
-    console.print(f"  Exp: {apod.explanation}")
+    console.print(f"  {apod.media_type.upper()}: {apod.hdurl or apod.url}")
+    if apod.copyright:
+        console.print(f"  (c) {apod.copyright}")
+    console.print(f"  {apod.explanation}")
 
 
-# --- Periodic Table Command (periodic-table-cli) ---
+# --- Periodic Table Command (PubChem) ---
 @app.command(name="element")
-def periodic_element(query: str = typer.Argument("Fe", help="Element symbol or number")) -> None:
-    """Lookup chemical element in Periodic Table (periodic-table-cli)."""
-    services = AscendServices()
-    el = services.get_periodic_element(query)
+def periodic_element(query: str = typer.Argument("Fe", help="Symbol, name or number")) -> None:
+    """Look up a chemical element (PubChem periodic table)."""
+    with _tool_errors():
+        el = AscendServices().get_periodic_element(query)
     console.print(f"[bold green]ELEMENT :: #{el.number} {el.name} ({el.symbol})[/bold green]")
     console.print(f"  Category: {el.category}")
     console.print(f"  Mass    : {el.mass} u")
+    if el.electron_configuration:
+        console.print(f"  Config  : {el.electron_configuration}")
+    if el.standard_state:
+        console.print(f"  State   : {el.standard_state}")
 
 
-# --- Astroterm Command (astroterm) ---
+# --- Sky Command (skyfield) ---
 @app.command(name="astro")
 def astro_sky() -> None:
-    """View ASCII celestial planetarium (astroterm)."""
-    services = AscendServices()
-    sky = services.get_astro_sky()
-    console.print(f"[bold green]ASTRO :: {sky.name.upper()}[/bold green]")
-    console.print(f"  Phase : {sky.phase_moon}")
-    console.print(f"  Star  : {sky.brightest_star}")
-    console.print(f"  Count : {sky.visible_stars}")
+    """Sun, Moon and planets above your stored location right now (skyfield)."""
+    with _tool_errors():
+        sky = AscendServices().get_astro_sky()
+    console.print(
+        f"[bold green]SKY :: {sky.place.upper() or f'{sky.latitude}, {sky.longitude}'}"
+        f"[/bold green] {sky.observed_at.astimezone():%Y-%m-%d %H:%M}"
+    )
+    console.print(f"  Moon  : {sky.moon_phase_name}, {sky.moon_illumination_pct:.0f}% lit")
+    for body in sky.bodies:
+        mark = "[green]UP  [/green]" if body.above_horizon else "[dim]down[/dim]"
+        console.print(
+            f"  {mark} {body.name:<8} alt {body.altitude_deg:6.1f}°  az {body.azimuth_deg:6.1f}°"
+        )
 
 
-# --- Birda Subcommand (birda) ---
+# --- Bird Subcommand (BirdNET-Analyzer) ---
 @bird_app.command(name="identify")
 def bird_identify(audio: str = typer.Argument(..., help="Path to audio recording file")) -> None:
-    """Identify bird species from audio file (birda)."""
-    services = AscendServices()
-    id_result = services.identify_bird_audio(audio)
-    console.print("[bold green]BIRDA ID[/bold green]")
-    console.print(f"  File: {id_result.audio_file}")
+    """Identify birds in a recording with BirdNET-Analyzer (birdnet-analyze)."""
+    with _tool_errors():
+        result = AscendServices().identify_bird_audio(audio)
+    console.print(f"[bold green]BIRDNET[/bold green] :: {result.audio_file}")
+    if not result.species_name:
+        console.print("  No bird detected above BirdNET's confidence threshold.")
+        return
     console.print(
-        f"  Spec: [bold green]{id_result.species_name}[/bold green] ({id_result.confidence_pct}%)"
+        f"  Top : [bold green]{result.common_name or ''} ({result.species_name})[/bold green]"
+        f" {result.confidence_pct}% at {result.start_s}-{result.end_s}s"
     )
+    console.print(f"  Detections: {result.detections}")
+
+
+# --- Page, ASCII weather and Markdown viewers ---
+@app.command(name="wttr")
+def wttr() -> None:
+    """ASCII weather for your stored location (wttr.in)."""
+    with _tool_errors():
+        art = AscendServices().get_ascii_weather()
+    console.print(art, markup=False, highlight=False)
+
+
+@app.command(name="hget")
+def hget(url: str = typer.Argument(..., help="http(s) URL to read as plain text")) -> None:
+    """Fetch a web page and print it as plain text."""
+    with _tool_errors():
+        text = AscendServices().fetch_hget_text(url)
+    console.print(text, markup=False, highlight=False)
+
+
+@app.command(name="md")
+def markdown_view(path: str = typer.Argument(..., help="Markdown file")) -> None:
+    """Render a Markdown file in the terminal."""
+    from rich.markdown import Markdown
+
+    file = Path(path).expanduser()
+    if not file.is_file():
+        console.print(f"[red]ERROR:[/red] no such file: {file}")
+        raise typer.Exit(1)
+    console.print(Markdown(file.read_text(encoding="utf-8")))
 
 
 # --- Visidata Subcommand (visidata) ---
@@ -966,8 +1092,8 @@ def sparkline(numbers: list[float] = typer.Argument(..., help="List of numbers")
 @color_app.command(name="hex")
 def color_hex(hex_code: str = typer.Argument("#5dff86", help="Hex color code")) -> None:
     """Analyze and convert hex color (pastel)."""
-    services = AscendServices()
-    an = services.analyze_color_hex(hex_code)
+    with _tool_errors():
+        an = AscendServices().analyze_color_hex(hex_code)
     console.print(f"[bold green]COLOR ANALYSIS :: {an.name.upper()}[/bold green]")
     console.print(f"  HEX: {an.hex_code}")
     console.print(f"  RGB: r={an.rgb[0]}, g={an.rgb[1]}, b={an.rgb[2]}")
@@ -1001,12 +1127,12 @@ def setup_guided() -> None:
 
 @visidata_app.command(name="inspect")
 def visidata_inspect(
-    path: str = typer.Argument("dataset.csv", help="Path to CSV or dataset file"),
+    path: str = typer.Argument(..., help="Path to a CSV, TSV, JSON or JSONL file"),
 ) -> None:
-    """Inspect spreadsheet dataset (visidata)."""
-    services = AscendServices()
-    info = services.inspect_visidata_sheet(path)
-    console.print(f"[bold green]VISIDATA INSPECTOR :: {info.source_name}[/bold green]")
+    """Count rows and list columns of a dataset file."""
+    with _tool_errors():
+        info = AscendServices().inspect_visidata_sheet(path)
+    console.print(f"[bold green]DATASET :: {info.source_name}[/bold green] ({info.format})")
     console.print(f"  Rows   : {info.row_count}")
     console.print(f"  Columns: {', '.join(info.column_names)}")
 
