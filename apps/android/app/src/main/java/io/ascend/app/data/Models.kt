@@ -24,7 +24,16 @@ data class NoteData(
     val title: String,
     val path: String,
     val tags: List<String>,
-    val content: String
+    val content: String,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val altM: Double? = null
+)
+
+data class NearbyNote(
+    val note: NoteData,
+    val distanceM: Double,
+    val bearingDeg: Double
 )
 
 data class CalendarEventData(

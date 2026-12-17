@@ -12,6 +12,7 @@ from ascend.domain.models import (
     ChemicalElement,
     ColorAnalysis,
     FileArtifact,
+    GeoTag,
     GuidedSetupStatus,
     HealthReport,
     IngestionJob,
@@ -58,6 +59,7 @@ class NoteCreateRequest(BaseModel):
     content: str = ""
     tags: list[str] = Field(default_factory=list)
     filename: str | None = None
+    geo: GeoTag | None = None
 
 
 class StudyStartRequest(BaseModel):
@@ -187,8 +189,14 @@ async def list_notes() -> list[Note]:
 @app.post("/api/v1/notes", response_model=Note)
 async def create_note(req: NoteCreateRequest) -> Note:
     return services.add_note(
-        title=req.title, content=req.content, tags=req.tags, filename=req.filename
+        title=req.title, content=req.content, tags=req.tags, filename=req.filename, geo=req.geo
     )
+
+
+@app.get("/api/v1/notes/nearby")
+def notes_nearby(lat: float, lon: float, radius_m: float = 1000) -> list[dict[str, Any]]:
+    """Geotagged notes within radius_m of a point, nearest first (for the AR view)."""
+    return services.notes_near(lat, lon, radius_m)
 
 
 @app.get("/api/v1/notes/graph", response_model=VaultGraph)

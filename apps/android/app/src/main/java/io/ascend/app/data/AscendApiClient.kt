@@ -99,13 +99,33 @@ class AscendApiClient(
         )
     }
 
-    fun fetchNotes(): List<NoteData> = JSONArray(httpGet("/api/v1/notes")).mapObjects { json ->
-        NoteData(
+    fun fetchNotes(): List<NoteData> = JSONArray(httpGet("/api/v1/notes")).mapObjects(::noteFrom)
+
+    fun fetchNearbyNotes(lat: Double, lon: Double, radiusM: Int): List<NearbyNote> =
+        JSONArray(httpGet("/api/v1/notes/nearby?lat=$lat&lon=$lon&radius_m=$radiusM")).mapObjects { json ->
+            NearbyNote(noteFrom(json), json.getDouble("distance_m"), json.getDouble("bearing_deg"))
+        }
+
+    fun createNote(title: String, content: String, tags: List<String>, geo: JSONObject?): NoteData {
+        val body = JSONObject()
+            .put("title", title)
+            .put("content", content)
+            .put("tags", JSONArray(tags))
+        if (geo != null) body.put("geo", geo)
+        return noteFrom(JSONObject(httpRequest("POST", "/api/v1/notes", body.toString())))
+    }
+
+    private fun noteFrom(json: JSONObject): NoteData {
+        val geo = json.optJSONObject("geo")
+        return NoteData(
             id = json.getString("id"),
             title = json.getString("title"),
             path = json.getString("path"),
             tags = json.optJSONArray("tags").stringList(),
-            content = json.optString("content", "")
+            content = json.optString("content", ""),
+            lat = geo?.getDouble("lat"),
+            lon = geo?.getDouble("lon"),
+            altM = geo?.takeIf { !it.isNull("alt_m") }?.getDouble("alt_m")
         )
     }
 

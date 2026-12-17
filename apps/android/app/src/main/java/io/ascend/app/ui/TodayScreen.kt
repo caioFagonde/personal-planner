@@ -23,13 +23,14 @@ import io.ascend.app.ui.theme.MutedGreen
 import io.ascend.app.ui.theme.PhosphorGreen
 import io.ascend.app.ui.theme.SurfaceBg
 
-private enum class MobileTab { TODAY, TASKS, CAL, NOTES }
+private enum class MobileTab { TODAY, TASKS, CAL, NOTES, AR }
 
 @Composable
 fun TodayScreen(viewModel: TodayViewModel) {
     val state by viewModel.uiState.collectAsState()
     val day by viewModel.day.collectAsState()
     var tab by remember { mutableStateOf(MobileTab.TODAY) }
+    var creatingNote by remember { mutableStateOf(false) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = SurfaceBg) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -64,7 +65,15 @@ fun TodayScreen(viewModel: TodayViewModel) {
                     )
                     MobileTab.TASKS -> TaskList(current.snapshot.tasks)
                     MobileTab.CAL -> CalendarList(current.snapshot.events)
-                    MobileTab.NOTES -> NotesList(current.snapshot.notes)
+                    MobileTab.NOTES -> if (creatingNote) {
+                        NoteCreateScreen { saved ->
+                            creatingNote = false
+                            if (saved) viewModel.refresh()
+                        }
+                    } else {
+                        NotesList(current.snapshot.notes) { creatingNote = true }
+                    }
+                    MobileTab.AR -> ArNotesScreen()
                 }
             }
         }
@@ -179,12 +188,14 @@ private fun CalendarList(events: List<CalendarEventData>) {
 }
 
 @Composable
-private fun NotesList(notes: List<NoteData>) {
+private fun NotesList(notes: List<NoteData>, onNew: () -> Unit) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { TerminalButton("+ NEW NOTE", true, Modifier.fillMaxWidth(), onNew) }
         if (notes.isEmpty()) item { TerminalPanel("VAULT", "No notes") }
         items(notes, key = { it.id }) { note ->
-            val tags = if (note.tags.isEmpty()) "" else " #${note.tags.joinToString(" #")}" 
-            TerminalPanel(note.title, "${note.path}$tags\n${note.content.take(180)}")
+            val tags = if (note.tags.isEmpty()) "" else " #${note.tags.joinToString(" #")}"
+            val pin = if (note.lat != null) "📍 " else ""
+            TerminalPanel("$pin${note.title}", "${note.path}$tags\n${note.content.take(180)}")
         }
     }
 }
@@ -216,7 +227,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun TerminalButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun TerminalButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         shape = RectangleShape,

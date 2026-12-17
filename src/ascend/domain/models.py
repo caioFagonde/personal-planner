@@ -47,6 +47,16 @@ class Task(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class GeoTag(BaseModel):
+    """Where a note was written: WGS84 position, optional altitude/accuracy/heading."""
+
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    alt_m: float | None = None
+    accuracy_m: float | None = None
+    heading_deg: float | None = None
+
+
 class Note(BaseModel):
     id: str = Field(default_factory=generate_id)
     title: str
@@ -55,6 +65,7 @@ class Note(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     content: str = ""
+    geo: GeoTag | None = None
 
 
 class NoteLink(BaseModel):

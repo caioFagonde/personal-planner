@@ -267,10 +267,25 @@ def search_notes(query: str) -> list[dict[str, Any]]:
 
 
 @server.tool()
-def add_note(title: str, content: str, tags: list[str] | None = None) -> dict[str, Any]:
-    """Write a new Markdown note into the Ascend vault."""
-    note = services().add_note(title, content=content, tags=tags)
-    return {"id": note.id, "title": note.title, "path": note.path}
+def add_note(
+    title: str,
+    content: str,
+    tags: list[str] | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+) -> dict[str, Any]:
+    """Write a new Markdown note into the Ascend vault, optionally geotagged at lat/lon."""
+    from ascend.domain.models import GeoTag
+
+    geo = GeoTag(lat=lat, lon=lon) if lat is not None and lon is not None else None
+    note = services().add_note(title, content=content, tags=tags, geo=geo)
+    return {"id": note.id, "title": note.title, "path": note.path, "geo": geo and geo.model_dump()}
+
+
+@server.tool()
+def notes_near(lat: float, lon: float, radius_m: float = 1000) -> list[dict[str, Any]]:
+    """Geotagged notes near a point, nearest first, with distance (m) and bearing (deg)."""
+    return services().notes_near(lat, lon, radius_m)
 
 
 def main() -> None:

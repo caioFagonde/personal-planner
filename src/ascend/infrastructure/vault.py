@@ -53,7 +53,14 @@ class VaultManager:
             f"tags: [{', '.join(note.tags)}]\n"
             f"created_at: {note.created_at.isoformat()}\n"
             f"updated_at: {note.updated_at.isoformat()}\n"
-            "---\n\n"
+            # Obsidian Map View reads `location: [lat, lon]`
+            + (f"location: [{note.geo.lat}, {note.geo.lon}]\n" if note.geo else "")
+            + (
+                f"altitude_m: {note.geo.alt_m}\n"
+                if note.geo and note.geo.alt_m is not None
+                else ""
+            )
+            + "---\n\n"
         )
         full_content = frontmatter + note.content
 

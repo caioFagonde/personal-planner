@@ -6,6 +6,7 @@ from typing import Any
 from ascend import __version__
 from ascend.config import Settings
 from ascend.domain.models import (
+    GeoTag,
     BibliographyDocument,
     CalendarAccount,
     CalendarEvent,
@@ -317,6 +318,7 @@ class AscendServices:
         content: str = "",
         tags: list[str] | None = None,
         filename: str | None = None,
+        geo: GeoTag | None = None,
     ) -> Note:
         clean_tags = tags or []
         if not filename:
@@ -325,10 +327,28 @@ class AscendServices:
         if not filename.endswith(".md"):
             filename += ".md"
 
-        note = Note(title=title, path=filename, tags=clean_tags, content=content)
+        note = Note(title=title, path=filename, tags=clean_tags, content=content, geo=geo)
         saved = self.note_repo.save(note)
         self._index_note_links(saved)
         return saved
+
+    def notes_near(self, lat: float, lon: float, radius_m: float = 1000) -> list[dict[str, Any]]:
+        """Geotagged notes within radius_m, nearest first, with distance and bearing."""
+        from ascend.infrastructure.geo import bearing_deg, haversine_m
+
+        rows = []
+        for note in self.note_repo.list_geotagged():
+            assert note.geo is not None
+            distance = haversine_m(lat, lon, note.geo.lat, note.geo.lon)
+            if distance <= radius_m:
+                rows.append(
+                    {
+                        **note.model_dump(mode="json"),
+                        "distance_m": round(distance, 1),
+                        "bearing_deg": round(bearing_deg(lat, lon, note.geo.lat, note.geo.lon), 1),
+                    }
+                )
+        return sorted(rows, key=lambda r: r["distance_m"])
 
     def list_notes(self) -> list[Note]:
         self.reindex_vault_notes()

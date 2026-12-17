@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
+from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from ascend.domain.models import (
+    GeoTag,
     CalendarEvent,
     FileArtifact,
     IngestionJob,
@@ -18,6 +20,7 @@ from ascend.infrastructure.database import (
     DatabaseManager,
     FileModel,
     IngestionJobModel,
+    NoteGeoTagModel,
     NoteModel,
     SnippetModel,
     StudySessionModel,
@@ -108,11 +111,38 @@ class SQLiteNoteRepository:
             content=content,
         )
 
+    @staticmethod
+    def _upsert_geo(session: Any, note_id: str, geo: GeoTag) -> None:
+        row = session.get(NoteGeoTagModel, note_id) or NoteGeoTagModel(note_id=note_id)
+        row.lat, row.lon = geo.lat, geo.lon
+        row.alt_m, row.accuracy_m, row.heading_deg = geo.alt_m, geo.accuracy_m, geo.heading_deg
+        session.merge(row)
+
+    @staticmethod
+    def _geo_map(session: Any) -> dict[str, GeoTag]:
+        return {
+            row.note_id: GeoTag(
+                lat=row.lat,
+                lon=row.lon,
+                alt_m=row.alt_m,
+                accuracy_m=row.accuracy_m,
+                heading_deg=row.heading_deg,
+            )
+            for row in session.query(NoteGeoTagModel).all()
+        }
+
+    def list_geotagged(self) -> list[Note]:
+        with self.db.get_session() as session:
+            geos = self._geo_map(session)
+        return [n for n in self.list_all() if n.id in geos]
+
     def save(self, note: Note) -> Note:
         saved_note = self.vault.write_note(note)
         tags_str = ",".join(saved_note.tags)
 
         with self.db.get_session() as session:
+            if saved_note.geo:
+                self._upsert_geo(session, saved_note.id, saved_note.geo)
             existing = session.query(NoteModel).filter(NoteModel.id == saved_note.id).first()
             if existing:
                 existing.title = saved_note.title
@@ -138,18 +168,23 @@ class SQLiteNoteRepository:
             if not model:
                 return None
             _, content = self.vault.read_note_content(str(model.path))
-            return self._to_domain(model, content)
+            note = self._to_domain(model, content)
+            note.geo = self._geo_map(session).get(note.id)
+            return note
 
     def list_all(self) -> list[Note]:
         with self.db.get_session() as session:
             models = session.query(NoteModel).order_by(NoteModel.updated_at.desc()).all()
+            geos = self._geo_map(session)
             res: list[Note] = []
             for model in models:
                 try:
                     _, content = self.vault.read_note_content(str(model.path))
                 except Exception:
                     content = ""
-                res.append(self._to_domain(model, content))
+                note = self._to_domain(model, content)
+                note.geo = geos.get(note.id)
+                res.append(note)
             return res
 
     def index_existing_file(self, relative_path: str) -> Note:
@@ -186,6 +221,10 @@ class SQLiteNoteRepository:
                 updated_at=updated,
                 content=content,
             )
+            geo = _geo_from_frontmatter(metadata)
+            if geo:
+                note.geo = geo
+                self._upsert_geo(session, note_id, geo)
             tags_str = ",".join(tags)
             model = (
                 session.query(NoteModel).filter(NoteModel.id == note_id).first() or existing_by_path
@@ -556,3 +595,18 @@ class SQLiteSnippetRepository:
         with self.db.get_session() as session:
             models = session.query(SnippetModel).order_by(SnippetModel.created_at.desc()).all()
             return [self._to_domain(m) for m in models]
+
+
+def _geo_from_frontmatter(metadata: dict[str, Any]) -> GeoTag | None:
+    """Read Obsidian Map View style `location: [lat, lon]` (list or "[lat, lon]" string)."""
+    raw = metadata.get("location")
+    if isinstance(raw, str):
+        raw = [part for part in raw.strip("[] ").split(",") if part.strip()]
+    if not isinstance(raw, list) or len(raw) != 2:
+        return None
+    try:
+        lat, lon = float(raw[0]), float(raw[1])
+        alt = metadata.get("altitude_m")
+        return GeoTag(lat=lat, lon=lon, alt_m=float(alt) if alt not in (None, "", "None") else None)
+    except (TypeError, ValueError):
+        return None

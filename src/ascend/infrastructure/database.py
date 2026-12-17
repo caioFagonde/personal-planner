@@ -35,6 +35,19 @@ class NoteModel(Base):
     content_hash: Mapped[str | None] = mapped_column(nullable=True)
 
 
+class NoteGeoTagModel(Base):
+    """Kept in its own table so existing databases gain it through create_all."""
+
+    __tablename__ = "note_geotags"
+
+    note_id: Mapped[str] = mapped_column(primary_key=True)
+    lat: Mapped[float] = mapped_column(nullable=False, index=True)
+    lon: Mapped[float] = mapped_column(nullable=False, index=True)
+    alt_m: Mapped[float | None] = mapped_column(nullable=True)
+    accuracy_m: Mapped[float | None] = mapped_column(nullable=True)
+    heading_deg: Mapped[float | None] = mapped_column(nullable=True)
+
+
 class NoteLinkModel(Base):
     __tablename__ = "note_links"
 

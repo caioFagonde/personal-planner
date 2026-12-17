@@ -16,17 +16,20 @@ import io.ascend.app.ui.theme.AscendTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: TodayViewModel by viewModels()
 
-    private val locationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) viewModel.refresh()
+    private val permissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            if (granted.values.any { it }) viewModel.refresh()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel.locationProvider = ::lastKnownLocation
-        if (!hasLocationPermission()) {
-            locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
+        val wanted = arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CAMERA,
+        ).filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
         setContent {
             AscendTheme {
                 TodayScreen(viewModel = viewModel)
