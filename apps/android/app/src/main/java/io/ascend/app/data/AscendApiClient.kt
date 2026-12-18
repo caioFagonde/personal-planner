@@ -71,6 +71,11 @@ class AscendApiClient(
             )
         }
 
+    fun postTripPosition(fix: JSONObject): JSONObject =
+        JSONObject(httpRequest("POST", "/api/v1/trip/position", fix.toString()))
+
+    fun fetchTripStatus(): JSONObject? = runCatching { JSONObject(httpRequest("GET", "/api/v1/trip/status")) }.getOrNull()
+
     fun setSessionStatus(id: String, status: String) {
         httpRequest("POST", "/api/v1/agenda/$id/status", JSONObject().put("status", status).toString())
     }

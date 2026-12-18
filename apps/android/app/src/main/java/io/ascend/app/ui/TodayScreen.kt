@@ -110,6 +110,7 @@ private fun TodayContent(
     refresh: () -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TripPanel() }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TerminalButton("◀", false, Modifier.width(56.dp)) { shiftDay(-1) }
@@ -244,5 +245,43 @@ internal fun TerminalButton(label: String, selected: Boolean, modifier: Modifier
         modifier = modifier.border(1.dp, PhosphorGreen, RectangleShape)
     ) {
         Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+    }
+}
+
+
+@Composable
+private fun TripPanel() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val running by io.ascend.app.trip.TripTrackingService.running.collectAsState()
+    val live by io.ascend.app.trip.TripTrackingService.status.collectAsState()
+    var fetched by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    LaunchedEffect(Unit) {
+        fetched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AscendApiClient().fetchTripStatus() }
+    }
+    val s = live ?: fetched
+    val body = buildString {
+        if (s == null || !s.has("leg")) {
+            append("Sem posições ainda. Ligue o compartilhamento ao sair.")
+        } else {
+            append("${s.optString("leg").replace("->", " → ")}\n")
+            append("km ${s.optDouble("km_done").toInt()} de ${s.optDouble("km_total").toInt()} · faltam ${s.optDouble("to_destination_km").toInt()} km em linha reta\n")
+            val delay = s.optInt("delay_min")
+            append("chegada ~${s.optString("eta").drop(11).take(5)} (plano ${s.optString("planned_arrive").drop(11).take(5)}, ${if (delay >= 0) "+" else ""}$delay min)\n")
+            s.optJSONArray("warnings")?.let { w ->
+                for (i in 0 until minOf(w.length(), 3)) {
+                    val o = w.getJSONObject(i)
+                    append("⚠ ${o.optString("warning")} km ${o.optDouble("km").toInt()} por volta das ${o.optString("eta").drop(11).take(5)}\n")
+                }
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().border(1.dp, if (running) PhosphorGreen else MutedGreen, RectangleShape).padding(9.dp)) {
+        Text(if (running) "VIAGEM · COMPARTILHANDO POSIÇÃO" else "VIAGEM SP → MONTEVIDÉU", color = PhosphorGreen,
+            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        Text(body.trim(), color = MutedGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        Spacer(Modifier.height(6.dp))
+        TerminalButton(if (running) "PARAR COMPARTILHAMENTO" else "COMPARTILHAR POSIÇÃO", !running, Modifier.fillMaxWidth()) {
+            if (running) io.ascend.app.trip.TripTrackingService.stop(context) else io.ascend.app.trip.TripTrackingService.start(context)
+        }
     }
 }
