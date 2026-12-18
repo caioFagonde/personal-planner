@@ -49,3 +49,10 @@ def test_arrival_event(tmp_path: Path) -> None:
     end = svc.trip()["stops"][1]
     s = svc.record(end["lat"], end["lon"], datetime(2026, 12, 19, 9, 30, tzinfo=core.TZ))
     assert s["arrived"] and "chegada ao destino" in s["events"]
+
+
+def test_before_departure_has_no_delay(tmp_path: Path) -> None:
+    svc = _trip(tmp_path)
+    s = svc.record(-25.0, -49.0, datetime(2026, 12, 18, 20, 0, tzinfo=core.TZ))  # evening before, at home
+    assert s["started"] is False and s["delay_min"] == 0
+    assert s["eta"].startswith("2026-12-18T21")

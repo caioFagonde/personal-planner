@@ -115,6 +115,12 @@ class TripService:
             prog = core.progress(trip, lat, lon, when)
             assert prog is not None
         leg = next(lg for lg in trip["legs"] if f"{lg['from']}->{lg['to']}" == prog["leg"])
+        started = prog["leg"] in state
+        if not started:
+            # not moving along the route yet: no delay to report; ETA = leaving right now
+            prog["delay_min"] = 0
+            prog["eta"] = (when + timedelta(seconds=leg["samples"][-1]["offset_s"])).isoformat(timespec="minutes")
+            prog["planned_arrive"] = prog["eta"]
         dest = next(s for s in trip["stops"] if s["id"] == leg["to"])
         to_dest = core.GEOD.inv(lon, lat, dest["lon"], dest["lat"])[2]
         events = self._events(prog, to_dest, when)
@@ -125,6 +131,7 @@ class TripService:
             "time": when.isoformat(timespec="seconds"),
             "position": {"lat": lat, "lon": lon},
             **{k: v for k, v in prog.items() if k != "free_s_here"},
+            "started": started,
             "destination": dest["name"],
             "to_destination_km": round(to_dest / 1000, 1),
             "sunset": leg["sun"]["sunset"],
