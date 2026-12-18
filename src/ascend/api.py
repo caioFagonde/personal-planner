@@ -196,6 +196,59 @@ async def create_note(req: NoteCreateRequest) -> Note:
     )
 
 
+class TripPosition(BaseModel):
+    lat: float
+    lon: float
+    accuracy_m: float | None = None
+    speed_mps: float | None = None
+    time: datetime | None = None
+
+
+@app.post("/api/v1/trip/position")
+def trip_position(req: TripPosition) -> dict[str, Any]:
+    """The phone reports its position during a trip; returns progress and pace-adjusted ETA."""
+    from ascend.trips.core import TZ
+
+    svc = services.trip_service()
+    if not svc.active:
+        raise HTTPException(status_code=404, detail="no active trip")
+    when = (req.time or datetime.now(TZ)).astimezone(TZ)
+    return svc.record(req.lat, req.lon, when, req.accuracy_m, req.speed_mps)
+
+
+@app.get("/api/v1/trip/status")
+def trip_status() -> dict[str, Any]:
+    svc = services.trip_service()
+    if not svc.active:
+        raise HTTPException(status_code=404, detail="no active trip")
+    return svc.status() or {"trip": svc.trip_id, "status": "no positions yet"}
+
+
+@app.get("/api/v1/trip/plan")
+def trip_plan() -> dict[str, Any]:
+    """Stops and per-leg plan (no dense samples) for clients and the map."""
+    svc = services.trip_service()
+    if not svc.active:
+        raise HTTPException(status_code=404, detail="no active trip")
+    trip = svc.trip()
+    legs = [{k: lg[k] for k in ("from", "to", "distance_km", "depart", "arrive", "sun", "flags", "grades", "hotspots") if k in lg}
+            | {"border": lg.get("border")} for lg in trip["legs"]]
+    return {"id": trip["id"], "name": trip["name"], "stops": trip["stops"], "legs": legs}
+
+
+@app.get("/api/v1/trip/track")
+def trip_track() -> dict[str, Any]:
+    svc = services.trip_service()
+    rows = svc.positions() if svc.active else []
+    return {"type": "Feature", "properties": {"points": len(rows)},
+            "geometry": {"type": "LineString", "coordinates": [[r["lon"], r["lat"]] for r in rows]}}
+
+
+@app.get("/api/v1/trip/brief")
+def trip_brief_api(day: str, departs: str | None = None) -> dict[str, str]:
+    return {"text": services.trip_brief(day, departs.split(",") if departs else None)}
+
+
 @app.get("/api/v1/geo/project")
 def geo_project(lat: float, lon: float) -> dict[str, Any]:
     """Auto-selected metric projection for a point (SIRGAS 2000 / UTM in Brazil, else WGS 84 / UTM)."""

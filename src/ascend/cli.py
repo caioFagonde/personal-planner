@@ -22,6 +22,7 @@ ingest_app = typer.Typer(help="Manage Docling document & FFmpeg media ingestion 
 sync_app = typer.Typer(help="Manage sync adapters & reconciliation")
 ai_app = typer.Typer(help="Use the configured local llama.cpp assistant")
 aws_app = typer.Typer(help="AWS inventory diagram and cost snapshot")
+trip_app = typer.Typer(help="Road trips: live status and daily briefs")
 
 app.add_typer(task_app, name="task")
 app.add_typer(note_app, name="note")
@@ -32,6 +33,7 @@ app.add_typer(ingest_app, name="ingest")
 app.add_typer(sync_app, name="sync")
 app.add_typer(ai_app, name="ai")
 app.add_typer(aws_app, name="aws")
+app.add_typer(trip_app, name="trip")
 
 console = Console()
 
@@ -1634,3 +1636,22 @@ def undo(
 ) -> None:
     """Reset plan sessions to planned."""
     _mark(numbers, "planned", day)
+
+
+@trip_app.command(name="brief")
+def trip_brief_cmd(
+    day: str = typer.Argument(..., help="Travel day YYYY-MM-DD"),
+    departs: str = typer.Option("", "--departs", help="Comma-separated departure times to compare, e.g. 06:00,08:00"),
+    email: bool = typer.Option(False, "--email", help="Also email the brief to the account owner"),
+) -> None:
+    """Brief for one travel day with fresh forecasts at the hour you pass each point."""
+    console.print(AscendServices().trip_brief(day, departs.split(",") if departs else None, email=email))
+
+
+@trip_app.command(name="status")
+def trip_status_cmd() -> None:
+    """Latest live status of the active trip."""
+    import json as _json
+
+    status = AscendServices().trip_service().status()
+    console.print_json(_json.dumps(status or {"status": "no positions yet"}, ensure_ascii=False))

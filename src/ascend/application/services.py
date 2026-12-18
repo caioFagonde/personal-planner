@@ -672,6 +672,22 @@ class AscendServices:
         return plan
 
     # --- System Tools (bpytop, tmux, tldr, pet, taskwarrior) ---
+    # --- Trips ---
+    def trip_service(self) -> Any:
+        from ascend.trips.service import TripService
+
+        return TripService(self.settings.home)
+
+    def trip_brief(self, day: str, departs: list[str] | None = None, email: bool = False) -> str:
+        from ascend.trips.service import brief
+
+        text = brief(self.trip_service(), day, departs)
+        if email:
+            primary = next(c for c in self.google_calendar_adapter.list_calendars() if c.get("primary"))
+            first = text.splitlines()[0]
+            self.gmail_adapter.send_email(to=primary["id"], subject=f"Viagem · {first}", body=text)
+        return text
+
     # --- Calendar steward ---
     def _steward(self) -> Any:
         from ascend.infrastructure.calendar_steward import CalendarSteward

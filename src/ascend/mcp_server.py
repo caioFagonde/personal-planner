@@ -215,6 +215,24 @@ def headlines() -> dict[str, Any]:
     return services().open_data.headlines()
 
 
+# --- Trip ---
+
+
+@server.tool()
+def trip_status() -> dict[str, Any]:
+    """Live trip status: current leg, km done, delay vs plan, pace-adjusted ETA, weather ahead at the new passing times."""
+    svc = services().trip_service()
+    if not svc.active:
+        return {"error": "no active trip"}
+    return svc.status() or {"trip": svc.trip_id, "status": "no positions yet"}
+
+
+@server.tool()
+def trip_brief(day: str, departs: str = "") -> str:
+    """Portuguese brief for a travel day (YYYY-MM-DD) with fresh forecasts; departs e.g. "06:00,08:00" compares options."""
+    return services().trip_brief(day, departs.split(",") if departs else None)
+
+
 # --- AWS ---
 
 
